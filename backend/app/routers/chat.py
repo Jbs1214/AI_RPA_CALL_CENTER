@@ -1,12 +1,20 @@
-"""API 8: 챗봇 질문(규칙 → AI). 조회 전용: 질문으로 SQL을 만들지 않고 통화를 수정·삭제하지 않는다."""
+"""API 8: 챗봇 질문(규칙 → AI → 과거 통화 검색 RAG). 조회 전용: 질문으로 SQL을 만들지 않고 통화를 수정·삭제하지 않는다.
+
+과거 통화 검색 RAG(app/rag/call_search.py)는 RAG_CHAT_ENABLED=true 이고 색인이 있을 때만 쓴다. 꺼져 있으면 예전과 같다.
+- 처리 방법·사례를 묻는 질문('세금계산서 수정 문의는 어떻게 처리했어?')은 규칙이 찾은 조건 안에서 RAG 로 답한다.
+- 규칙·AI 가 모두 알아듣지 못한 질문(예전에는 도움말)은 비슷한 통화가 있을 때만 RAG 로 답한다.
+- RAG 응답은 intent='search', mode='rag' 이고, 나머지 형식은 같다(항목 rag 추가: 상태, 근거 통화, 점수).
+"""
 import re
 from datetime import datetime
+from typing import Optional
 
 from fastapi import APIRouter
 
 from ..db import connect
 from ..errors import ApiError, validation_error
 from ..models import ChatIn
+from ..rag import call_search
 from ..services import chat_ai
 from ..services.calls_repo import compute_stats
 from ..services.chat_parser import parse as parse_question
@@ -59,7 +67,23 @@ def _answer(conn, parsed: dict, mode: str, message: str) -> dict:
     return {**base, "total": total, "items": items, "reply": reply}
 
 
-@router.post("/api/chat", tags=["챗봇"], summary="챗봇 질문(규칙 → AI)")
+def _view(q: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in q.items()}
+
+
+def _rag_filters(parsed: dict) -> Optional[dict]:
+    """RAG 검색 범위: 규칙·AI 가 찾은 조건에서 검색어(q)를 뺀 것. 완료 통화가 아니면(실패 건 조회 등) None."""
+    q = {k: v for k, v in (parsed.get("query") or {}).items() if k != "q"}
+    q.setdefault("status", "DONE")
+    if q["status"] != "DONE":
+        return None
+    try:
+        return normalize_filters(q)
+    except ApiError:
+        return None
+
+
+@router.post("/api/chat", tags=["챗봇"], summary="챗봇 질문(규칙 → AI → 과거 통화 검색)")
 def chat(body: ChatIn):
     message = body.message.strip()
     if not message:
@@ -74,10 +98,23 @@ def chat(body: ChatIn):
         except Exception:                           # 예: 13월 40일 같은 날짜
             parsed = {"intent": "help", "query": {}, "action": None}
         mode = "rule"
+        rag_on = call_search.enabled()
+        explicit = rag_on and parsed["intent"] in ("list", "help") and call_search.is_how_question(message)
+        if explicit:                                # 처리 방법·사례 질문: 조건 안에서 뜻으로 찾아 답한다
+            f = _rag_filters(parsed)
+            if f is not None:
+                out = call_search.chat_answer(conn, message, f, explicit=True, query_view=_view(f))
+                if out:
+                    return out
         if parsed["intent"] == "help":              # 규칙으로 못 알아들을 때만 AI를 부른다
             ai = chat_ai.interpret(message, today, body.history[-6:])
             if ai:
                 parsed, mode = ai, "ai"
+        if parsed["intent"] == "help" and rag_on and not explicit:   # 그래도 모르면 비슷한 통화가 있을 때만 RAG
+            f = {"status": "DONE"}
+            out = call_search.chat_answer(conn, message, f, explicit=False, query_view=_view(f))
+            if out:
+                return out
         try:
             return _answer(conn, parsed, mode, message)
         except ApiError:

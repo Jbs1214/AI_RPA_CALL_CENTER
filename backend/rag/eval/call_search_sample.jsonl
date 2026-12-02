@@ -1,0 +1,53 @@
+{"type": "call", "id": "E01", "category": "질의", "customer_question": "결재선 순서 변경 방법 문의", "action_taken": "전자결재 설정 메뉴에서 결재선 수정 경로 안내"}
+{"type": "call", "id": "E02", "category": "질의", "customer_question": "팀장 부재 시 결재 대리 지정 가능 여부", "action_taken": "대결자 지정 기능과 설정 방법 안내"}
+{"type": "call", "id": "E03", "category": "불만", "customer_question": "결재 올린 문서가 목록에서 사라짐", "action_taken": "임시 저장함 확인 안내 후 개발팀 확인 요청"}
+{"type": "call", "id": "E04", "category": "교육 내용", "customer_question": "신입 사원 대상 전자결재 사용 교육 요청", "action_taken": "온라인 교육 영상 링크 메일 발송"}
+{"type": "call", "id": "E05", "category": "질의", "customer_question": "세금계산서 수정 발행 절차 문의", "action_taken": "원본 취소 후 수정 발행하는 절차 안내"}
+{"type": "call", "id": "E06", "category": "질의", "customer_question": "월말 세금계산서 발행일 문의", "action_taken": "매월 5일 일괄 발행 안내"}
+{"type": "call", "id": "E07", "category": "불만", "customer_question": "세금계산서 금액이 계약 금액과 다름", "action_taken": "금액 재확인 후 정정 발행 약속"}
+{"type": "call", "id": "E08", "category": "불만", "customer_question": "주문한 물품 배송이 일주일째 지연됨", "action_taken": "사과 후 물류팀 확인, 당일 회신 약속"}
+{"type": "call", "id": "E09", "category": "불만", "customer_question": "배송된 물건이 파손된 채 도착", "action_taken": "교환 접수 및 회수 기사 방문 일정 안내"}
+{"type": "call", "id": "E10", "category": "질의", "customer_question": "배송 조회 방법 문의", "action_taken": "주문 내역 메뉴의 배송 조회 경로 안내"}
+{"type": "call", "id": "E11", "category": "질의", "customer_question": "비밀번호 재설정 방법 문의", "action_taken": "로그인 화면의 비밀번호 찾기 기능 안내"}
+{"type": "call", "id": "E12", "category": "불만", "customer_question": "계정이 잠겨서 업무를 못 함", "action_taken": "본인 확인 후 계정 잠금 해제 처리"}
+{"type": "call", "id": "E13", "category": "질의", "customer_question": "담당자 퇴사 시 계정 이관 방법", "action_taken": "관리자 메뉴에서 계정 이관 신청하도록 안내"}
+{"type": "call", "id": "E14", "category": "질의", "customer_question": "API 인증 키 갱신 주기 문의", "action_taken": "인증 키 유효기간 90일과 갱신 절차 안내"}
+{"type": "call", "id": "E15", "category": "불만", "customer_question": "API 호출이 자주 시간 초과됨", "action_taken": "호출 로그 수집 후 기술팀에 에스컬레이션"}
+{"type": "call", "id": "E16", "category": "건의", "customer_question": "API 개발 문서에 예제 코드 추가 요청", "action_taken": "개발 문서 담당 부서에 건의 전달"}
+{"type": "call", "id": "E17", "category": "교육 내용", "customer_question": "관리자 권한 설정 교육 자료 요청", "action_taken": "관리자 가이드 PDF 이메일 발송"}
+{"type": "call", "id": "E18", "category": "교육 내용", "customer_question": "RPA 기초 과정 수강 신청 방법", "action_taken": "교육 신청 페이지와 일정 안내"}
+{"type": "call", "id": "E19", "category": "질의", "customer_question": "온라인 강의 수강 기간 연장 가능 여부", "action_taken": "1회 30일 연장 가능, 연장 신청서 안내"}
+{"type": "call", "id": "E20", "category": "질의", "customer_question": "중도 해지 시 환불 규정 문의", "action_taken": "잔여 기간 일할 계산 환불 규정 안내"}
+{"type": "call", "id": "E21", "category": "불만", "customer_question": "이용 요금이 두 번 결제됨", "action_taken": "중복 결제 확인 후 한 건 결제 취소 처리"}
+{"type": "call", "id": "E22", "category": "질의", "customer_question": "계약 갱신 시 요금 변경 여부", "action_taken": "갱신 요금표 안내, 영업 담당 확인 필요"}
+{"type": "call", "id": "E23", "category": "질의", "customer_question": "청구서 받는 이메일 주소 변경 방법", "action_taken": "청구서 수신 주소 변경 메뉴 안내"}
+{"type": "call", "id": "E24", "category": "건의", "customer_question": "대시보드에 월별 비교 기능 추가 요청", "action_taken": "건의 접수, 기획팀 전달 예정 안내"}
+{"type": "call", "id": "E25", "category": "건의", "customer_question": "모바일 화면에 엑셀 다운로드 버튼 노출 요청", "action_taken": "개선 검토 요청 등록"}
+{"type": "call", "id": "E26", "category": "건의", "customer_question": "알림을 문자 메시지로도 받고 싶다는 요청", "action_taken": "알림 채널 추가 건의 접수"}
+{"type": "call", "id": "E27", "category": "기타 문의", "customer_question": "사무실 이전에 따른 주소 변경 가능 여부", "action_taken": "사업장 주소 변경 서류 안내"}
+{"type": "call", "id": "E28", "category": "기타 문의", "customer_question": "회사 대표 전화번호 문의", "action_taken": "대표 번호와 운영 시간 안내"}
+{"type": "call", "id": "E29", "category": "불만", "customer_question": "상담원 응대가 불친절했다는 항의", "action_taken": "사과 후 해당 상담원 응대 교육 조치 안내"}
+{"type": "call", "id": "E30", "category": "불만", "customer_question": "같은 오류가 반복되어 업무 불가, 재발 방지 요구", "action_taken": "오류 로그 수집 후 개발팀 에스컬레이션, 재발 방지 약속"}
+{"type": "question", "id": "Q01", "text": "승인 순서 바꾸고 싶다는 문의는 어떻게 안내했어?", "gold": ["E01"]}
+{"type": "question", "id": "Q02", "text": "상사가 휴가일 때 대신 승인하는 건 어떻게 처리했어?", "gold": ["E02"]}
+{"type": "question", "id": "Q03", "text": "올린 문서가 없어졌다는 고객한테 어떻게 대응했어?", "gold": ["E03"]}
+{"type": "question", "id": "Q04", "text": "계산서가 잘못 나간 건은 어떻게 처리했어?", "gold": ["E05", "E07"]}
+{"type": "question", "id": "Q05", "text": "물건이 늦게 온다는 불만은 어떻게 처리했어?", "gold": ["E08"]}
+{"type": "question", "id": "Q06", "text": "깨진 상태로 받은 제품 문의 처리 사례 알려줘", "gold": ["E09"]}
+{"type": "question", "id": "Q07", "text": "로그인이 안 된다는 고객은 어떻게 도와줬어?", "gold": ["E11", "E12"]}
+{"type": "question", "id": "Q08", "text": "연동 키 만료 관련 안내는 어떻게 했어?", "gold": ["E14"]}
+{"type": "question", "id": "Q09", "text": "외부 시스템 연결이 느리거나 끊긴다는 불만 사례", "gold": ["E15"]}
+{"type": "question", "id": "Q10", "text": "교육 듣는 기간 늘려 달라는 요청은 어떻게 처리했어?", "gold": ["E19"]}
+{"type": "question", "id": "Q11", "text": "돈이 두 번 빠져나갔다는 항의는 어떻게 대응했어?", "gold": ["E21"]}
+{"type": "question", "id": "Q12", "text": "계약 그만두면 돈 돌려받을 수 있냐는 문의에 뭐라고 안내했어?", "gold": ["E20"]}
+{"type": "question", "id": "Q13", "text": "화면이나 기능 개선해 달라는 건의는 어떻게 처리했어?", "gold": ["E24", "E25", "E26"]}
+{"type": "question", "id": "Q14", "text": "상담 태도가 나빴다는 불만은 어떻게 대응했어?", "gold": ["E29"]}
+{"type": "question", "id": "Q15", "text": "같은 문제가 계속 생긴다는 항의 처리 방법", "gold": ["E30"]}
+{"type": "question", "id": "Q16", "text": "청구서 메일 주소 바꾸는 방법 안내 사례", "gold": ["E23"]}
+{"type": "question", "id": "Q17", "text": "새로 들어온 직원 결재 시스템 교육 요청은 어떻게 처리했어?", "gold": ["E04"]}
+{"type": "question", "id": "Q18", "text": "관리자 매뉴얼 보내 달라는 요청 대응 사례", "gold": ["E17"]}
+{"type": "question", "id": "N01", "text": "주차장 이용 문의는 어떻게 처리했어?", "gold": []}
+{"type": "question", "id": "N02", "text": "채용 공고 관련 문의 사례 알려줘", "gold": []}
+{"type": "question", "id": "N03", "text": "회사 야유회 일정 문의는 어떻게 안내했어?", "gold": []}
+{"type": "question", "id": "N04", "text": "날씨 때문에 행사가 취소됐다는 문의 사례", "gold": []}
+{"type": "question", "id": "N05", "text": "구내식당 메뉴 추천 요청은 어떻게 처리했어?", "gold": []}
