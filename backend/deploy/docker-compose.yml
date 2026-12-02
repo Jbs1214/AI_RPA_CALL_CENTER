@@ -14,6 +14,7 @@ services:
       - ../seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
       - ../rag/schema_rag.sql:/docker-entrypoint-initdb.d/03_schema_rag.sql:ro   # 용어사전(RAG). 기존 DB 는 psql 로 직접 적용
       - ../rag/schema_rag_vector.sql:/docker-entrypoint-initdb.d/04_schema_rag_vector.sql:ro   # 용어 임베딩(pgvector)
+      - ../rag/schema_rag_calls.sql:/docker-entrypoint-initdb.d/05_schema_rag_calls.sql:ro     # 과거 통화 임베딩(챗봇 RAG)
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U callcenter -d callcenter"]
       interval: 5s

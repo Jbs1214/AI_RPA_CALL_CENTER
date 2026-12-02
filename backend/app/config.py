@@ -91,3 +91,9 @@ RAG_EMBED_MIN_SIM = _n("RAG_EMBED_MIN_SIM", 0.65)       # 코사인 유사도 �
 RAG_EMBED_TOP_K = int(_n("RAG_EMBED_TOP_K", 5))
 RAG_EMBED_TIMEOUT_SEC = _n("RAG_EMBED_TIMEOUT_SEC", 10)
 RAG_EMBED_MAX_CHUNKS = int(_n("RAG_EMBED_MAX_CHUNKS", 20))   # 대화를 나눈 조각 중 임베딩할 최대 개수
+
+# 챗봇 과거 통화 검색(RAG, 선택). 임베딩은 RAG_EMBED_*, 답변 생성은 RAG_AI_* 를 쓴다.
+# rag/schema_rag_calls.sql 적용과 python -m app.rag.call_index 색인이 필요하다. 꺼져 있으면 챗봇은 예전과 같다
+RAG_CHAT_ENABLED = _b("RAG_CHAT_ENABLED", False)
+RAG_CHAT_TOP_K = int(_n("RAG_CHAT_TOP_K", 5))            # 찾아서 LLM 에 넣을 통화 수(응답 items 도 최대 이만큼)
+RAG_CHAT_MIN_SIM = _n("RAG_CHAT_MIN_SIM", 0.6)          # 질문과 통화 요약의 코사인 유사도 하한. 시작값(가정), 평가로 조정한다
