@@ -49,3 +49,9 @@ class ChatIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     message: str
     history: list[ChatTurn] = []                   # 선택. 최근 6개만 쓰고 AI 방식에서만 쓴다
+
+
+class RagAnalyzeIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    transcript: str                                 # 최대 길이는 RAG_MAX_TRANSCRIPT_CHARS (라우터에서 한글 오류로 검사)
+    use_llm: bool = True
