@@ -82,3 +82,37 @@ def test_sample_data_has_no_real_phone():
         for v in (r["gold"], r.get("stt") or ""):
             for m in re.findall(r"01\d-\d{4}-\d{4}", v):
                 assert m == "010-1234-5678"                               # 문서 예시와 같은 가짜 번호만
+
+
+def test_patient_waits_on_429_only():
+    from app.rag import llm as llm_mod
+    calls, waits = [], []
+
+    def flaky(system, user):
+        calls.append(1)
+        if len(calls) < 3:
+            raise llm_mod.LlmUnavailable("http", 429, 2.0)
+        return {"ok": True}
+    assert run_eval.patient(flaky, sleep=waits.append)("s", "u") == {"ok": True}
+    assert len(calls) == 3 and waits == [2.5, 2.5]                      # Retry-After + 0.5초
+
+    def down(system, user):
+        raise llm_mod.LlmUnavailable("http", 500)
+    with pytest.raises(llm_mod.LlmUnavailable):                           # 429 가 아니면 기다리지 않는다
+        run_eval.patient(down, sleep=waits.append)("s", "u")
+    assert len(waits) == 2
+
+
+def test_failed_analysis_not_counted_as_wrong():
+    rows = [{"id": "a", "gold": "결재선 문의", "stt": "결재선 문의", "category": "질의"},
+            {"id": "b", "gold": "환불 요청", "stt": "환불 요청", "category": "불만"}]
+    from app.rag import llm as llm_mod
+
+    def fake(system, user):
+        if "환불" in user.split("[대화]", 1)[-1]:
+            raise llm_mod.LlmUnavailable("http", 429)                      # b 는 분석 실패
+        return {"category": "질의", "customer_question": "문의", "action_taken": "", "follow_up_needed": False}
+    res = run_eval.evaluate(rows, TERMS, MemoryRetriever(TERMS), use_llm=True, llm=fake)
+    s = run_eval.summarize(res["items"], TERMS)
+    assert s["cat_asked"] == 2 and s["cat_n"] == 1 and s["cat_after"] == 1.0
+    assert s["cat_fail_before"] == 1 and s["cat_fail_after"] == 1

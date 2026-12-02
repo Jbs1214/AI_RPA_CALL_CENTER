@@ -120,3 +120,20 @@ def test_seed_observed_list_roundtrip():
     t = "결제선 수정, 2 단계 결제자, 결제자 일괄 지정, 기한 올릴 때, 기한할 때, 기한자가 회수, 자녀 연차, 다운테크, 가란 물류"
     o = corrector.correct(t, MemoryRetriever.from_csv(SEED).search(t), use_llm=False)
     assert o.text == "결재선 수정, 2 단계 결재자, 결재자 일괄 지정, 기안 올릴 때, 기안할 때, 기안자가 회수, 잔여 연차, 다온테크, 가람물류"
+
+
+def test_llm_http_error_carries_status_only(monkeypatch, caplog):
+    import io, urllib.error, urllib.request
+    monkeypatch.setattr(llm_mod.config, "RAG_AI_ENABLED", True)
+    monkeypatch.setattr(llm_mod.config, "RAG_AI_API_KEY", "test-key-should-not-be-logged")
+
+    def boom(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"retry-after": "7"}, io.BytesIO(b"{}"))
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    try:
+        llm_mod.chat_json("s", "대화 원문")
+        raise AssertionError("예외가 나야 한다")
+    except llm_mod.LlmUnavailable as e:
+        assert (e.status, e.retry_after) == (429, 7.0)
+    logs = " ".join(r.getMessage() for r in caplog.records)
+    assert "429" in logs and "test-key" not in logs and "대화 원문" not in logs

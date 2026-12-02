@@ -73,6 +73,7 @@ RAG_AI_API_KEY = _s("RAG_AI_API_KEY")
 RAG_AI_BASE_URL = _s("RAG_AI_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 RAG_AI_MODEL = _s("RAG_AI_MODEL", "openai/gpt-oss-20b")
 RAG_AI_TIMEOUT_SEC = _n("RAG_AI_TIMEOUT_SEC", 15)
+RAG_AI_REASONING_EFFORT = _s("RAG_AI_REASONING_EFFORT")   # 추론 모델(gpt-oss 등)만: low|medium|high. 비우면 보내지 않는다
 RAG_TOP_K = int(_n("RAG_TOP_K", 10))
 RAG_SIM_THRESHOLD = _n("RAG_SIM_THRESHOLD", 0.5)       # 자모 trigram 유사도. 0.5 는 시작값(가정), 평가로 조정한다
 RAG_MAX_TRANSCRIPT_CHARS = int(_n("RAG_MAX_TRANSCRIPT_CHARS", 20000))
