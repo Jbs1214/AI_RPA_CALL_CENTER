@@ -120,7 +120,7 @@ def test_glossary_not_ready():
     class Broken:
         top_k = 10
 
-        def search(self, text):
+        def search(self, text, semantic=None):
             raise psycopg.errors.UndefinedTable("glossary_surfaces")
 
     @contextmanager
@@ -150,3 +150,38 @@ def test_real_db_no_writes():
     assert b["corrections"][0]["to"] == "결재선"
     with connect() as c:
         assert c.execute("SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM calls").fetchone() == before
+
+
+def test_semantic_in_response(monkeypatch, caplog):
+    from app.rag import embedder as embed_mod
+    from app.rag.embedder import FakeEmbedder, doc_text
+    from app.rag.glossary import load_csv
+    terms = load_csv(SEED)
+    refund = next(t for t in terms if t.term == "환불")
+    chunk = "이미 낸 돈 다시 받을 수 있나요"
+    fake = FakeEmbedder(dim=4, overrides={doc_text(refund.term, refund.definition, refund.aliases, refund.example): [1, 0, 0, 0],
+                                          chunk: [0.95, 0.05, 0, 0], "결제선도 바꿔요": [0, 0, 0, 1]})
+    fake.overrides.update({doc_text(t.term, t.definition, t.aliases, t.example): [0, 0, 1, 0]
+                           for t in terms if t.term != "환불"})
+    monkeypatch.setattr(embed_mod, "get_embedder", lambda: fake)
+
+    @contextmanager
+    def mem_sem():
+        yield MemoryRetriever(terms, embedder=fake, threshold=0.5, top_k=10, min_sim=0.65, embed_top_k=5)
+    app.dependency_overrides[rag_router.get_retriever_factory] = lambda: mem_sem
+    caplog.set_level(logging.INFO)
+    b = client.post(URL, json={"transcript": f"[고객] {chunk} [상담원] 010-1234-5678 로 안내드릴게요 [고객] 결제선도 바꿔요"}).json()
+    sem = [x for x in b["retrieved"] if x["match_type"] == "semantic"]
+    assert [(x["term"], x["kind"]) for x in sem] == [("환불", "definition")]
+    assert all(c["term_id"] != sem[0]["term_id"] for c in b["corrections"])   # 의미 검색은 교정하지 않는다
+    assert "1234" not in str(b)
+    assert any("의미검색=ok(1)" in r.getMessage() for r in caplog.records)
+
+
+def test_semantic_failure_still_ok(monkeypatch):
+    from app.rag import embedder as embed_mod
+    from app.rag.embedder import EmbedUnavailable, FakeEmbedder
+    monkeypatch.setattr(embed_mod, "get_embedder", lambda: FakeEmbedder(dim=4, fail=EmbedUnavailable("http", 429)))
+    r = client.post(URL, json={"transcript": TEXT})
+    assert r.status_code == 200 and r.json()["corrections"]                       # 임베딩이 실패해도 어휘 결과는 나온다
+    assert all(x["match_type"] != "semantic" for x in r.json()["retrieved"])

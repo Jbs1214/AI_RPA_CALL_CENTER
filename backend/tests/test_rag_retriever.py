@@ -139,3 +139,9 @@ def test_fuzzy_ignores_spacing():
 def test_fuzzy_skips_correct_surface_plus_suffix():
     r = MemoryRetriever.from_csv(SEED, threshold=0.3).search("결제자 정보는 어디서 바꾸나요")
     assert all(h.term != "결제" for h in r.fuzzy)                    # '결제' + '자' 는 오인식이 아니다
+
+
+def test_speaker_tags_ignored():
+    r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("[상담원] 안녕하세요 [고객] 상담원 연결해 주세요")
+    hits = [(h.term, h.start) for h in r.exact + r.fuzzy]
+    assert hits == [("상담원", 17)]                                    # 화자 표시 [상담원]은 용어가 아니다

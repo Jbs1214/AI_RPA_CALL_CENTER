@@ -116,3 +116,9 @@ def test_failed_analysis_not_counted_as_wrong():
     s = run_eval.summarize(res["items"], TERMS)
     assert s["cat_asked"] == 2 and s["cat_n"] == 1 and s["cat_after"] == 1.0
     assert s["cat_fail_before"] == 1 and s["cat_fail_after"] == 1
+
+
+def test_synth_does_not_touch_speaker_tags():
+    gold = "[상담원] 네 [고객] 상담원 연결이요"
+    stt, inj = synth.inject(gold, TERMS, random.Random(1), "dict", 1.0)
+    assert stt.startswith("[상담원] 네 [고객] ") and len(inj) == 1      # 내용의 '상담원'만 바뀐다

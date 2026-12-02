@@ -107,10 +107,18 @@ def _overlaps(a: tuple, spans: list) -> bool:
     return any(a[0] < e and s < a[1] for s, e in spans)
 
 
+_SPEAKER_TAG = re.compile(r"\[(?:고객|상담원)\]")
+
+
+def speaker_tag_spans(text: str) -> list[tuple]:
+    """[고객]/[상담원] 화자 표시 구간. 대화 내용이 아니므로 검색·교정·합성 주입에서 뺀다."""
+    return [m.span() for m in _SPEAKER_TAG.finditer(text)]
+
+
 def find_exact(text: str, surfaces: list[Surface]) -> list[Hit]:
     low = lower_same_len(text)
     found: list[Hit] = []
-    taken: list[tuple] = []
+    taken: list[tuple] = speaker_tag_spans(text)          # 화자 표시는 미리 차지해 둔다
     # 바깥 괄호 안 문맥(prefix/suffix)은 normalize 로 앞뒤 공백이 사라지면 안 되므로 직접 이어 붙인다
     for s in sorted(surfaces, key=lambda x: (-len(x.norm), x.kind != "term")):
         pre = _part_re(s.prefix) + (r"\s+" if s.prefix.endswith(" ") else "")
@@ -199,7 +207,8 @@ class Retriever(ABC):
         surfaces = self._surfaces()
         exact = find_exact(text, surfaces)
         norms = {s.norm for s in surfaces}
-        cands = [c for c in candidates(text, [(h.start, h.end) for h in exact]) if normalize(c[2]) not in norms]
+        blocked = [(h.start, h.end) for h in exact] + speaker_tag_spans(text)
+        cands = [c for c in candidates(text, blocked) if normalize(c[2]) not in norms]
         uniq: dict[str, int] = {}
         for c in cands:
             uniq.setdefault(jamo_key(c[2]), len(uniq))
