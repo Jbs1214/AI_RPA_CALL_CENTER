@@ -9,8 +9,9 @@ from ..db import connect
 from ..deps import check_key
 from ..errors import ApiError, validation_error
 from ..models import RagAnalyzeIn
+from ..rag import embedder as embed_mod
 from ..rag import service
-from ..rag.retriever import PgTrgmRetriever
+from ..rag.retriever import PgTrgmRetriever, semantic_query
 
 router = APIRouter()
 
@@ -36,9 +37,10 @@ def rag_analyze(body: RagAnalyzeIn, request: Request, factory=Depends(get_retrie
     if len(body.transcript) > config.RAG_MAX_TRANSCRIPT_CHARS:
         raise validation_error(f"transcript는 {config.RAG_MAX_TRANSCRIPT_CHARS}자 이하여야 합니다.")
     masked = service.prepare(body.transcript)
+    sq = semantic_query(masked, embed_mod.get_embedder())   # 임베딩 호출은 DB 연결 밖에서(꺼져 있으면 None)
     try:
         with factory() as retriever:
-            result = retriever.search(masked)
+            result = retriever.search(masked, sq)
             top_k = retriever.top_k
     except psycopg.errors.UndefinedTable:
         raise ApiError(503, "GLOSSARY_NOT_READY", "용어사전이 준비되지 않았습니다. rag/schema_rag.sql 적용과 용어 적재가 필요합니다.")

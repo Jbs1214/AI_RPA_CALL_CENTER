@@ -79,7 +79,7 @@ def _fake(resp=None, exc=None, seen=None):
 def test_llm_applies_only_whitelisted():
     t = "결제선과 세금 게산서 문의"
     seen = []
-    o = run(t, llm=_fake({"corrections": [{"id": 1, "to": "세금계산서"}]}, seen=seen))
+    o = run(t, llm=_fake({"corrections": [{"id": 1, "heard": "세금계산서", "to": "세금계산서"}]}, seen=seen))
     assert o.text == "결재선과 세금계산서 문의" and o.llm_used
     assert [c.method for c in o.corrections] == ["rule", "llm"]
     assert "후보: 세금계산서" in seen[0]
@@ -137,3 +137,89 @@ def test_llm_http_error_carries_status_only(monkeypatch, caplog):
         assert (e.status, e.retry_after) == (429, 7.0)
     logs = " ".join(r.getMessage() for r in caplog.records)
     assert "429" in logs and "test-key" not in logs and "대화 원문" not in logs
+
+
+def test_verify_rejects_when_heard_is_another_word():
+    # STT 가 '담당자'를 '상담자'로 적은 경우: LLM 이 heard 를 '담당자'로 쓰면 '상담원'으로 바꾸지 않는다
+    r2 = MemoryRetriever(parse_rows([row("상담원", "상담사")]), threshold=0.5)
+    t = "상담자가 오늘 중으로 연락드립니다"
+    res = r2.search(t)
+    assert [h.term for h in res.fuzzy] == ["상담원"]
+    bad = {"corrections": [{"id": 1, "heard": "담당자", "to": "상담원"}]}
+    assert corrector.correct(t, res, llm=_fake(bad)).text == t
+    no_heard = {"corrections": [{"id": 1, "to": "상담원"}]}
+    assert corrector.correct(t, res, llm=_fake(no_heard)).text == t            # heard 가 없으면 버린다
+    ok = {"corrections": [{"id": 1, "heard": "상담사", "to": "상담원"}]}        # 별칭과 같으면 받는다
+    assert corrector.correct(t, res, llm=_fake(ok)).text == "상담원가 오늘 중으로 연락드립니다"
+
+
+def test_verify_off_keeps_legacy_behavior():
+    r2 = MemoryRetriever(parse_rows([row("상담원", "상담사")]), threshold=0.5)   # '상담자'는 별칭 '상담사'와 가까워 후보가 된다
+    t = "상담자가 오늘 중으로 연락드립니다"
+    seen = []
+    o = corrector.correct(t, r2.search(t), llm=_fake({"corrections": [{"id": 1, "to": "상담원"}]}, seen=seen),
+                          verify=False)
+    assert o.corrections and o.corrections[0].to == "상담원"                   # 이전 방식은 heard 없이 바꿨다
+
+
+def test_verify_prompt_asks_heard():
+    seen_sys = []
+
+    def f(system, user):
+        seen_sys.append(system)
+        return {"corrections": []}
+    run("세금 게산서 문의", llm=f)
+    assert '"heard"' in seen_sys[0] and "비슷한 뜻의 후보 용어로 바꿔 말하지 않는다" in seen_sys[0]
+
+
+def test_llm_sees_rule_fixed_context_and_changes_core_only():
+    # '부산계 결제자'는 '단계 [결제자]'에 퍼지로 걸린다. 바꿀 곳은 '결제자'뿐이고(앞말 보존),
+    # LLM 에 보이는 문맥은 규칙 교정을 먼저 적용한 글이다('결제선' -> '결재선')
+    t = "결제선 바꾸려고요. 지금 부산계 결제자가 팀장님으로 되어 있어요"
+    res = R.search(t)
+    h = [h for h in res.fuzzy if h.term == "결재자"][0]
+    assert h.matched_text == "부산계 결제자" and t[h.core_start:h.core_end] == "결제자"
+    seen = []
+    ok = {"corrections": [{"id": 1, "heard": "결재자", "to": "결재자"}]}
+    o = corrector.correct(t, res, llm=_fake(ok, seen=seen))
+    assert o.text == "결재선 바꾸려고요. 지금 부산계 결재자가 팀장님으로 되어 있어요"
+    user = seen[0]
+    assert "구간: 결제자 /" in user and "【결제자】" in user and "결재선 바꾸려고요" in user and "결제선" not in user
+    llm_fix = [c for c in o.corrections if c.method == "llm"][0]
+    assert (llm_fix.from_text, llm_fix.pos) == ("결제자", t.find("결제자"))
+
+
+def test_legacy_mode_keeps_old_span_and_context():
+    t = "결제선 바꾸려고요. 지금 부산계 결제자가 팀장님으로 되어 있어요"
+    seen = []
+    o = corrector.correct(t, R.search(t), llm=_fake({"corrections": [{"id": 1, "to": "결재자"}]}, seen=seen),
+                          verify=False)
+    assert "【부산계 결제자】" in seen[0] and "결제선" in seen[0]
+    assert "부산계" not in o.text                                              # 이전 방식은 앞말까지 지웠다
+
+
+def test_sound_filter_drops_far_candidates_before_llm():
+    r2 = MemoryRetriever(parse_rows([row("교육 자료"), row("결재자", "", "단계 [결제자]")]), threshold=0.5)
+    t = "교육 자격 요건이 뭔가요. 지금 부산계 결제자가 팀장님"
+    res = r2.search(t)
+    assert sorted(h.term for h in res.fuzzy) == ["결재자", "교육 자료"]
+    seen = []
+    o = corrector.correct(t, res, llm=_fake({"corrections": [{"id": 1, "heard": "결재자", "to": "결재자"}]}, seen=seen))
+    assert "교육 자격" not in seen[0] and "【결제자】" in seen[0]          # '자격'/'자료'(자모 3개 차이)는 보내지 않는다
+    assert o.text == "교육 자격 요건이 뭔가요. 지금 부산계 결재자가 팀장님"
+    seen2 = []
+    corrector.correct(t, res, llm=_fake({"corrections": []}, seen=seen2), max_edit=3)
+    assert "【교육 자격】" in seen2[0]                                     # 상한을 올리면 보낸다
+
+
+def test_sound_filter_no_items_means_no_llm_call():
+    r2 = MemoryRetriever(parse_rows([row("교육 자료")]), threshold=0.5)
+    t = "교육 자격 요건이 뭔가요"
+    assert R2_fuzzy(r2, t)
+    called = []
+    o = corrector.correct(t, r2.search(t), llm=_fake({"corrections": []}, seen=called))
+    assert called == [] and o.text == t and not o.llm_failed and not o.llm_used
+
+
+def R2_fuzzy(r, t):
+    return [h.term for h in r.search(t).fuzzy]

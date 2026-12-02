@@ -139,3 +139,32 @@ def test_fuzzy_ignores_spacing():
 def test_fuzzy_skips_correct_surface_plus_suffix():
     r = MemoryRetriever.from_csv(SEED, threshold=0.3).search("결제자 정보는 어디서 바꾸나요")
     assert all(h.term != "결제" for h in r.fuzzy)                    # '결제' + '자' 는 오인식이 아니다
+
+
+def test_speaker_tags_ignored():
+    r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("[상담원] 안녕하세요 [고객] 상담원 연결해 주세요")
+    hits = [(h.term, h.start) for h in r.exact + r.fuzzy]
+    assert hits == [("상담원", 17)]                                    # 화자 표시 [상담원]은 용어가 아니다
+
+
+def test_fuzzy_skips_prefix_of_surface():
+    r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("요금이 두 번 빠져나갔어요")
+    assert all(h.term != "요금표" for h in r.fuzzy)                  # '요금'은 '요금표'의 오인식이 아니다
+
+
+def test_fuzzy_core_maps_bracket_part():
+    from app.rag.glossary import Surface
+    from app.rag.retriever import fuzzy_core
+    s = Surface("단계 결제자", "misrecognition", 1, "결재자", "단계 ", "결제자", "")
+    assert fuzzy_core("부산계 결제자", s) == (4, 7)
+    s2 = Surface("결제자를 일괄", "misrecognition", 1, "결재자", "", "결제자", "를 일괄")
+    assert fuzzy_core("결제자를 일발", s2) == (0, 3)
+    s3 = Surface("월별 비괴", "misrecognition", 2, "월별 비교", "", "월별 비괴", "")
+    assert fuzzy_core("월별 비교부", s3) == (0, 6)                       # 대괄호가 없으면 후보 전체
+
+
+def test_fuzzy_core_keeps_word_boundary():
+    from app.rag.glossary import Surface
+    from app.rag.retriever import fuzzy_core
+    s = Surface("인증기 갱신", "misrecognition", 1, "인증 키", "", "인증기", " 갱신")
+    assert fuzzy_core("인증 기관", s) == (0, 5)                         # 어절 중간에서 자르지 않는다
