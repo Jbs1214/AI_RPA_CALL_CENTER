@@ -15,6 +15,10 @@
   gold 는 화자 표시 없는 발화(Whisper 는 화자를 나누지 않으므로 같은 조건으로 비교), gold_tagged 는 참고용.
 - 키는 RAG_AI_API_KEY(Groq)를 쓴다. 로그·화면에는 글 내용 없이 id 와 글자 수만 남긴다.
 - 이미 stt 가 있는 id 는 다시 부르지 않는다(중간에 멈춰도 이어서 돈다).
+
+정답이 segments.json 으로 있는 합성 시험 음성(통화음성_샘플)은 --segments-dir 로 읽는다:
+    python -m rag.eval.transcribe --segments-dir <폴더> --audio-dir <같은 폴더> --out <결과.jsonl>
+  {id, type(정답 유형), segments: [{role: agent|customer, text}]} 를 읽는다. 정답 용어가 없으므로 terms 는 넣지 않는다.
 """
 import argparse
 import json
@@ -69,6 +73,22 @@ def parse_scripts(md: str) -> list[dict]:
                     "gold": " ".join(t for _, t in r["turns"]),
                     "gold_tagged": " ".join(f"[{s}] {t}" for s, t in r["turns"])})
     return out
+
+
+_ROLE = {"agent": "상담원", "customer": "고객"}
+
+
+def parse_segments(obj: dict) -> dict:
+    """합성 시험 음성의 segments.json 한 개 -> 평가 행(terms 없음)."""
+    cat = (obj.get("type") or "").strip()
+    if cat not in CATEGORIES:
+        raise ScriptError(f"{obj.get('id')}: 정답 유형이 5개 밖입니다: {cat}")
+    segs = [(_ROLE.get(s.get("role"), s.get("role")), (s.get("text") or "").strip()) for s in obj.get("segments") or []]
+    segs = [(r, t) for r, t in segs if t]
+    if not obj.get("id") or not segs:
+        raise ScriptError(f"{obj.get('id')}: id 나 segments 가 없습니다.")
+    return {"id": obj["id"], "category": cat, "gold": " ".join(t for _, t in segs),
+            "gold_tagged": " ".join(f"[{r}] {t}" for r, t in segs)}
 
 
 def find_audio(audio_dir: Path, rid: str) -> Optional[Path]:
@@ -138,14 +158,20 @@ def load_done(out: Path) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="녹음 원고 + 음성 -> Groq Whisper -> 평가용 JSONL")
-    ap.add_argument("--scripts", required=True)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--scripts", help="녹음 원고(마크다운)")
+    src.add_argument("--segments-dir", help="정답 segments.json 이 있는 폴더(합성 시험 음성)")
     ap.add_argument("--audio-dir", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="whisper-large-v3")
     ap.add_argument("--dry-run", action="store_true", help="원고와 음성 짝만 확인하고 STT 는 부르지 않는다")
     a = ap.parse_args(argv)
     try:
-        scripts = parse_scripts(Path(a.scripts).read_text(encoding="utf-8"))
+        if a.scripts:
+            scripts = parse_scripts(Path(a.scripts).read_text(encoding="utf-8"))
+        else:
+            scripts = [parse_segments(json.loads(p.read_text(encoding="utf-8")))
+                       for p in sorted(Path(a.segments_dir).glob("*_segments.json"))]
     except ScriptError as e:
         print(f"원고 형식 오류: {e}", file=sys.stderr)
         return 1
@@ -155,7 +181,7 @@ def main(argv=None) -> int:
     for s, p in pairs:
         state = "이미 변환됨" if s["id"] in done else ("음성 없음" if p is None else
                                                     ("25MB 초과, 건너뜀" if p.stat().st_size > MAX_BYTES else p.name))
-        print(f"{s['id']}: {s['category']}, 용어 {len(s['terms'])}개, 정답 {len(s['gold'])}자 -> {state}")
+        print(f"{s['id']}: {s['category']}, 용어 {len(s.get('terms') or [])}개, 정답 {len(s['gold'])}자 -> {state}")
     if a.dry_run:
         return 0
     if not config.RAG_AI_API_KEY:

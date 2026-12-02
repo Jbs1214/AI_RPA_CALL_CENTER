@@ -106,3 +106,14 @@ def test_draft_scripts_if_present():
     from app.rag.glossary import load_csv
     names = {t.term for t in load_csv(pathlib.Path(__file__).resolve().parent.parent / "rag" / "glossary_seed.csv")}
     assert rows and all(set(r["terms"]) <= names for r in rows)
+
+
+def test_parse_segments():
+    obj = {"id": "call01_query", "type": "질의", "segments": [
+        {"role": "agent", "text": "안녕하세요."}, {"role": "customer", "text": " 환불 되나요? "}, {"role": "agent", "text": ""}]}
+    r = T.parse_segments(obj)
+    assert r == {"id": "call01_query", "category": "질의", "gold": "안녕하세요. 환불 되나요?",
+                 "gold_tagged": "[상담원] 안녕하세요. [고객] 환불 되나요?"}
+    assert "terms" not in r                                                   # 정답 용어가 없으면 용어 지표에서 빠진다
+    with pytest.raises(T.ScriptError):
+        T.parse_segments({**obj, "type": "문의"})
