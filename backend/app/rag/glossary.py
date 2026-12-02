@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..services.chat_parser import CATEGORIES
-from .text import hangul_len, normalize, to_jamo
+from .text import hangul_len, jamo_key, normalize
 
 SOURCES = ("observed", "assumed")
 COLUMNS = ["term", "aliases", "misrecognitions", "definition", "related_categories", "example", "source", "active"]
@@ -47,7 +47,7 @@ class Surface:
 
     @property
     def jamo(self) -> str:
-        return to_jamo(self.norm)
+        return jamo_key(self.surface)
 
 
 @dataclass

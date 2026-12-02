@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS glossary_surfaces (
     core          TEXT NOT NULL,                 -- 바꿀 구간
     suffix        TEXT NOT NULL DEFAULT '',      -- 바꾸지 않는 뒤 문맥
     surface_norm  TEXT NOT NULL UNIQUE,          -- 소문자·공백 정리
-    surface_jamo  TEXT NOT NULL                  -- 한글 음절을 자모로 푼 값(퍼지 검색용)
+    surface_jamo  TEXT NOT NULL                  -- 자모로 풀고 공백을 뺀 값(퍼지 검색용, text.jamo_key)
 );
 
 CREATE INDEX IF NOT EXISTS glossary_surfaces_jamo_trgm ON glossary_surfaces USING GIN (surface_jamo gin_trgm_ops);

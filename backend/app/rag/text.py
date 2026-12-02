@@ -53,6 +53,11 @@ def to_jamo(s: str) -> str:
     return "".join(out)
 
 
+def jamo_key(s: str) -> str:
+    """퍼지 비교 키: 정규화 -> 자모 분해 -> 공백 제거. STT 띄어쓰기가 들쭉날쭉해서 공백은 비교하지 않는다."""
+    return to_jamo(normalize(s)).replace(" ", "")
+
+
 def trigrams(s: str) -> set:
     """pg_trgm show_trgm 과 같은 규칙(가정: DB 의 locale 이 한글·자모를 단어 글자로 본다)."""
     out = set()
@@ -70,7 +75,7 @@ def similarity(a: str, b: str) -> float:
 
 
 def jamo_similarity(a: str, b: str) -> float:
-    return similarity(to_jamo(normalize(a)), to_jamo(normalize(b)))
+    return similarity(jamo_key(a), jamo_key(b))
 
 
 def rest_is_josa(rest: str) -> bool:

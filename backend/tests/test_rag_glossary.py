@@ -63,7 +63,7 @@ def test_surfaces_of():
     assert [(x.surface, x.kind) for x in s] == [("결재자", "term"), ("승인자", "alias"),
                                                  ("단계 결제자", "misrecognition")]
     assert (s[2].prefix, s[2].core, s[2].suffix) == ("단계 ", "결제자", "")
-    assert s[2].jamo.startswith("ㄷㅏㄴㄱㅖ ")
+    assert s[2].jamo.startswith("ㄷㅏㄴㄱㅖㄱ")                     # 퍼지 키는 공백을 뺀다
 
 
 # ---------- DB(있을 때만) ----------
@@ -119,6 +119,6 @@ def test_pg_trgm_jamo_matches_python(db):
     from app.rag.ingest import trgm_supports_jamo
     assert trgm_supports_jamo(db), "DB locale 이 한글 자모를 단어 글자로 보지 않는다"
     for a, b in [("결제선", "결재선"), ("자녀 연차", "잔여 연차"), ("UiPath", "유아이패스")]:
-        ja, jb = text.to_jamo(text.normalize(a)), text.to_jamo(text.normalize(b))
+        ja, jb = text.jamo_key(a), text.jamo_key(b)
         got = db.execute("SELECT similarity(%s, %s) AS s", (ja, jb)).fetchone()["s"]
         assert abs(got - text.similarity(ja, jb)) < 1e-6
