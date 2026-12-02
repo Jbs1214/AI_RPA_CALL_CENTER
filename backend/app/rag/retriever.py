@@ -6,7 +6,8 @@
 나중에 임베딩 검색기를 붙일 때는 _fuzzy_scores 만 바꾼 새 구현을 만들면 된다.
 
 정확 일치: 어절 n-gram 끼리 비교하지 않고 본문에서 표기를 찾는다(조사가 붙은 '결제선을'도 잡으려고).
-  시작은 어절 경계, 끝은 경계 또는 조사(text.JOSA)여야 한다. 긴 표기부터 고르고 겹치는 것은 버린다.
+  시작은 어절 경계, 끝은 경계 또는 조사·하다 활용(text.rest_is_josa)이어야 한다. 긴 표기부터 고르고 겹치는 것은 버린다.
+  오인식 표기에 앞·뒤 문맥이 있으면 그쪽 경계는 검사하지 않는다(문맥 자체가 조건이다. '2단계 결제자', '회수하면').
   그래서 정상 용어 안에 오인식 표기가 들어 있어도 긴 정상 용어가 먼저 자리를 차지한다.
 퍼지: 어절 1~3-gram(끝 조사 제거)을 후보로, 정확 일치 구간과 겹치지 않는 것만 비교한다.
 """
@@ -79,10 +80,10 @@ def find_exact(text: str, surfaces: list[Surface]) -> list[Hit]:
     for s in sorted(surfaces, key=lambda x: (-len(x.norm), x.kind != "term")):
         pre = _part_re(s.prefix) + (r"\s+" if s.prefix.endswith(" ") else "")
         suf = (r"\s+" if s.suffix.startswith(" ") else "") + _part_re(s.suffix)
-        pat = re.compile(f"(?<![{WORD_CHARS}]){pre}({_part_re(s.core)}){suf}")
+        start_guard = "" if s.prefix else f"(?<![{WORD_CHARS}])"
+        pat = re.compile(f"{start_guard}{pre}({_part_re(s.core)}){suf}")
         for m in pat.finditer(low):
-            rest = _REST.match(low, m.end()).group()
-            if not rest_is_josa(rest):
+            if not s.suffix and not rest_is_josa(_REST.match(low, m.end()).group()):
                 continue
             span = (m.start(), m.end())
             if _overlaps(span, taken):
@@ -145,8 +146,11 @@ class Retriever(ABC):
                     scored.setdefault(ci, []).append((sc, si))
         hits = []
         for start, end, cand in cands:
+            flat = normalize(cand).replace(" ", "")
             for sc, si in scored.get(uniq[jamo_key(cand)], []):
                 s = surfaces[si]
+                if flat.startswith(s.norm.replace(" ", "")):
+                    continue                    # '결제자' 처럼 맞는 표기 뒤에 글자가 붙은 말: 오인식 근거가 없다
                 hits.append(Hit(s.term_id, s.term, cand, "fuzzy", sc, start, end, s.kind, s.surface, start, end))
         fuzzy, taken = [], []
         for h in sorted(hits, key=lambda h: (-h.score, -(h.end - h.start), h.start)):

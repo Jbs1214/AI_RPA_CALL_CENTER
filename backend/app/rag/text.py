@@ -27,6 +27,8 @@ _COPULA = ["이다", "이에요", "예요", "이야", "야", "인데", "인데�
            "입니다", "이죠", "죠", "이요", "요", "인가요", "인지", "이었", "였"]
 _TAIL = ["", "요", "은", "는", "도", "만"]
 JOSA = frozenset({b + t for b in _BASE_JOSA for t in _TAIL} | set(_COPULA)) - {""}
+# 명사 + 하다/되다 활용(수정발행하면, 연동됐는데). 이것도 같은 단어로 본다(휴리스틱)
+_VERB_TAIL = re.compile(r"^(하|해|했|할|함|합|한|되|돼|됐|될|됨|됩|된)[가-힣]*$")
 
 
 def normalize(s: str) -> str:
@@ -79,7 +81,8 @@ def jamo_similarity(a: str, b: str) -> float:
 
 
 def rest_is_josa(rest: str) -> bool:
-    return rest == "" or rest in JOSA
+    """표기 바로 뒤(같은 어절)에 붙은 글자가 조사이거나 하다/되다 활용이면 True."""
+    return rest == "" or rest in JOSA or bool(_VERB_TAIL.match(rest))
 
 
 def strip_josa(word: str) -> str:

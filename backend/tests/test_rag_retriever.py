@@ -134,3 +134,8 @@ def test_pg_matches_memory(db, t):
 def test_fuzzy_ignores_spacing():
     r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("세금 계산써 발행이 안 돼요")
     assert [h.term for h in r.fuzzy] == ["세금계산서"]                # STT 띄어쓰기 차이는 비교하지 않는다
+
+
+def test_fuzzy_skips_correct_surface_plus_suffix():
+    r = MemoryRetriever.from_csv(SEED, threshold=0.3).search("결제자 정보는 어디서 바꾸나요")
+    assert all(h.term != "결제" for h in r.fuzzy)                    # '결제' + '자' 는 오인식이 아니다

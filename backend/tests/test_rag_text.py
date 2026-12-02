@@ -31,6 +31,8 @@ def test_josa():
     assert text.rest_is_josa("") and text.rest_is_josa("을") and text.rest_is_josa("에서는")
     assert text.rest_is_josa("이에요")
     assert not text.rest_is_josa("금")                             # '결제선금' 같은 다른 단어
+    assert text.rest_is_josa("하면") and text.rest_is_josa("됐는데")    # 명사 + 하다/되다 활용
+    assert not text.rest_is_josa("자금")
     assert text.strip_josa("결재선을") == "결재선"
     assert text.strip_josa("키를") == "키를"                        # 남는 글자가 2자 미만이면 떼지 않는다
 

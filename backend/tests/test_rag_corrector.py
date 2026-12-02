@@ -42,6 +42,16 @@ def test_context_only_core_changes():
     assert [(c.from_text, c.to) for c in o.corrections] == [("결제자", "결재자"), ("기한", "기안")]
 
 
+def test_context_guards_replace_word_boundary():
+    # 앞·뒤 문맥이 있으면 그쪽 어절 경계는 보지 않는다(문맥이 조건이다)
+    o = run("2단계 결제자 지정, 기한할 때마다")
+    assert o.text == "2단계 결재자 지정, 기안할 때마다"
+
+
+def test_verb_tail_allowed():
+    assert run("결제선하고 결제선했는데 결제선금").text == "결재선하고 결재선했는데 결제선금"
+
+
 def test_longer_surface_wins():
     # '결제자 일괄변경'(긴 표기, 전체를 바꿈)이 '단계 [결제자]'보다 먼저 선택된다
     o = run("단계 결제자 일괄변경")
