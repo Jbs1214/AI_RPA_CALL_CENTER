@@ -106,3 +106,46 @@ def test_gemini_errors(monkeypatch, caplog):
                         lambda req, timeout: _Resp(json.dumps({"embeddings": [{"values": [0.0] * 3}]}).encode()))
     with pytest.raises(E.EmbedUnavailable):                               # 차원이 다르면 거부
         E.GeminiEmbedder("k", dim=4).embed_queries(["a"])
+
+
+# ---------- DB + pgvector(있을 때만, 되돌리므로 DB 에 남지 않는다) ----------
+def _vdb():
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        from app.config import DATABASE_URL
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=3)
+        conn.execute("SELECT 1 FROM glossary_embeddings LIMIT 1")
+        return conn
+    except Exception:
+        return None
+
+
+@pytest.fixture
+def vdb():
+    conn = _vdb()
+    if conn is None:
+        pytest.skip("DB 또는 pgvector(glossary_embeddings) 없음")
+    yield conn
+    conn.rollback()
+    conn.close()
+
+
+def test_embed_terms_idempotent_and_dim_check(vdb):
+    from app.rag.glossary import GlossaryError, load_csv
+    from app.rag.ingest import embed_terms, ingest
+    seed = pathlib.Path(__file__).resolve().parent.parent / "rag" / "glossary_seed.csv"
+    terms = load_csv(seed)
+    ingest(vdb, terms)
+    vdb.execute("DELETE FROM glossary_embeddings")
+    f = E.FakeEmbedder(dim=768)
+    n1 = embed_terms(vdb, f, terms)
+    assert n1["embedded"] == len(terms) and f.calls == [("doc", len(terms))]   # 한 번에 모아 부른다
+    n2 = embed_terms(vdb, f, terms)
+    assert n2["embedded"] == 0 and n2["kept"] == len(terms)                    # 내용이 같으면 다시 부르지 않는다
+    terms[0].definition += " (수정)"
+    assert embed_terms(vdb, f, terms)["embedded"] == 1                          # 바뀐 용어만
+    ingest(vdb, terms[1:])                                                      # 첫 용어 사용 중지
+    assert embed_terms(vdb, f, terms[1:])["removed"] == 1
+    with pytest.raises(GlossaryError):
+        embed_terms(vdb, E.FakeEmbedder(dim=64), terms)                         # 차원이 다르면 거부

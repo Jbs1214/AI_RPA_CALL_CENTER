@@ -143,6 +143,11 @@ def doc_text(term: str, definition: str = "", aliases=(), example: str = "") -> 
     return s
 
 
+def to_pgvector(v) -> str:
+    """pgvector 입력 글자. SQL 에는 바인딩 값으로 넣고 %s::vector 로 바꾼다."""
+    return "[" + ",".join(f"{float(x):.7g}" for x in v) + "]"
+
+
 def content_hash(model: str, dim: int, text: str) -> str:
     return hashlib.sha256(f"{model}|{dim}|{text}".encode("utf-8")).hexdigest()
 
