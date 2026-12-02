@@ -117,3 +117,4 @@ def test_parse_segments():
     assert "terms" not in r                                                   # 정답 용어가 없으면 용어 지표에서 빠진다
     with pytest.raises(T.ScriptError):
         T.parse_segments({**obj, "type": "문의"})
+    assert T.parse_segments({**obj, "terms": ["환불"]})["terms"] == ["환불"]

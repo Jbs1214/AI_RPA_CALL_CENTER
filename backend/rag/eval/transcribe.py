@@ -87,8 +87,11 @@ def parse_segments(obj: dict) -> dict:
     segs = [(r, t) for r, t in segs if t]
     if not obj.get("id") or not segs:
         raise ScriptError(f"{obj.get('id')}: id 나 segments 가 없습니다.")
-    return {"id": obj["id"], "category": cat, "gold": " ".join(t for _, t in segs),
-            "gold_tagged": " ".join(f"[{r}] {t}" for r, t in segs)}
+    row = {"id": obj["id"], "category": cat, "gold": " ".join(t for _, t in segs),
+           "gold_tagged": " ".join(f"[{r}] {t}" for r, t in segs)}
+    if isinstance(obj.get("terms"), list):              # 정답 용어가 있으면 넘긴다(없으면 용어 지표에서 빠진다)
+        row["terms"] = [str(t) for t in obj["terms"]]
+    return row
 
 
 def find_audio(audio_dir: Path, rid: str) -> Optional[Path]:
