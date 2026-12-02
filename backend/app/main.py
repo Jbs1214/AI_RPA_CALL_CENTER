@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config
 from .errors import ApiError
-from .routers import calls, chat, export, health, orchestrator, recordings
+from .routers import calls, chat, export, health, orchestrator, rag, recordings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("app")
@@ -93,5 +93,5 @@ async def _unexpected(_: Request, e: Exception):
 
 # ======================= 라우터 =======================
 # export 는 calls 보다 먼저 등록한다. 반대면 /api/calls/export 가 /api/calls/{call_id} 로 읽혀 404 가 된다.
-for r in (export, calls, chat, recordings, orchestrator, health):
+for r in (export, calls, chat, recordings, orchestrator, health, rag):
     app.include_router(r.router)
