@@ -122,3 +122,36 @@ def test_synth_does_not_touch_speaker_tags():
     gold = "[상담원] 네 [고객] 상담원 연결이요"
     stt, inj = synth.inject(gold, TERMS, random.Random(1), "dict", 1.0)
     assert stt.startswith("[상담원] 네 [고객] ") and len(inj) == 1      # 내용의 '상담원'만 바뀐다
+
+
+def test_patient_embedder_retries_429_503_only():
+    from app.rag.embedder import EmbedUnavailable, FakeEmbedder
+    waits = []
+
+    class Flaky(FakeEmbedder):
+        def __init__(self, errors):
+            super().__init__(dim=4)
+            self.errors = list(errors)
+
+        def embed_queries(self, texts):
+            if self.errors:
+                raise self.errors.pop(0)
+            return super().embed_queries(texts)
+    pe = run_eval.PatientEmbedder(Flaky([EmbedUnavailable("http", 429, 1.0), EmbedUnavailable("http", 503)]),
+                                  sleep=waits.append)
+    assert len(pe.embed_queries(["가나다"])) == 1 and waits == [1.5, 10.5]
+    with pytest.raises(EmbedUnavailable):
+        run_eval.PatientEmbedder(Flaky([EmbedUnavailable("http", 400)]), sleep=waits.append).embed_queries(["a"])
+
+
+def test_terms_hit_lexical_vs_semantic():
+    from app.rag.embedder import FakeEmbedder, doc_text
+    refund = next(t for t in TERMS if t.term == "환불")
+    chunk = "낸 돈 다시 받고 싶어요"
+    others = {doc_text(t.term, t.definition, t.aliases, t.example): [0, 1, 0] for t in TERMS if t.term != "환불"}
+    emb = FakeEmbedder(dim=3, overrides={**others, doc_text(refund.term, refund.definition, refund.aliases,
+                                                             refund.example): [1, 0, 0], chunk: [1, 0, 0.1]})
+    rows = [{"id": "s", "gold": f"[고객] {chunk}", "stt": f"[고객] {chunk}", "terms": ["환불"]}]
+    res = run_eval.evaluate(rows, TERMS, MemoryRetriever(TERMS, embedder=emb), embedder=emb)
+    s = run_eval.summarize(res["items"], TERMS)
+    assert (s["terms_hit_lex"], s["terms_hit_all"]) == (0.0, 1.0) and s["sem_wrong"] == 0
