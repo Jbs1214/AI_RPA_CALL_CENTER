@@ -255,3 +255,22 @@ def test_chat_failed_or_stats_questions_skip_rag(client, monkeypatch):
     assert r["intent"] != "search"                                                            # 실패 건은 RAG 범위 밖
     s = client.post("/api/chat", json={"message": "불만 몇 건이야?"}).json()
     assert s["intent"] == "stats" and calls == []
+
+
+# ---------- 평가 도구 ----------
+def test_eval_metrics_and_keyword_baseline():
+    from rag.eval import call_search_eval as ev
+    calls = [{"id": "A", "category": "질의", "customer_question": "결재선 변경 방법", "action_taken": "설정 메뉴 안내"},
+             {"id": "B", "category": "불만", "customer_question": "배송 지연", "action_taken": "물류팀 확인"}]
+    qs = [{"id": "Q1", "text": "결재선 변경은 어떻게 처리했어?", "gold": ["A"]},
+          {"id": "N1", "text": "주차장 문의는 어떻게 처리했어?", "gold": []}]
+    assert ev.keyword_rank(qs[0]["text"], calls, 5) == ["A"] and ev.keyword_rank(qs[1]["text"], calls, 5) == []
+    m = ev.metrics({"Q1": ["B", "A"], "N1": ["B"]}, qs, 5)
+    assert (m["hit1"], m["hitk"], m["recall"], m["mrr"], m["fp"]) == (0, 1, 1, 0.5, 1)
+    res = ev.evaluate(calls, qs, FakeEmbedder(dim=64), k=5, thresholds=(0.0, 0.99))
+    assert res["semantic"]["hitk"] == 1.0 and [t for t, _ in res["sweep"]] == [0.0, 0.99]
+    assert res["sweep"][1][1]["fp"] == 0                                                     # 하한을 올리면 오탐이 준다
+
+
+def test_answer_prompt_forbids_additions():
+    assert "덧붙이지 않는다" in call_search.SYSTEM and "목록에 있는 번호만" in call_search.SYSTEM

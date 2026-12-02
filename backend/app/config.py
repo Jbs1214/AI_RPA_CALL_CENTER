@@ -96,4 +96,4 @@ RAG_EMBED_MAX_CHUNKS = int(_n("RAG_EMBED_MAX_CHUNKS", 20))   # 대화를 나눈 
 # rag/schema_rag_calls.sql 적용과 python -m app.rag.call_index 색인이 필요하다. 꺼져 있으면 챗봇은 예전과 같다
 RAG_CHAT_ENABLED = _b("RAG_CHAT_ENABLED", False)
 RAG_CHAT_TOP_K = int(_n("RAG_CHAT_TOP_K", 5))            # 찾아서 LLM 에 넣을 통화 수(응답 items 도 최대 이만큼)
-RAG_CHAT_MIN_SIM = _n("RAG_CHAT_MIN_SIM", 0.6)          # 질문과 통화 요약의 코사인 유사도 하한. 시작값(가정), 평가로 조정한다
+RAG_CHAT_MIN_SIM = _n("RAG_CHAT_MIN_SIM", 0.7)          # 질문과 통화 요약의 코사인 유사도 하한(가정). rag/README.md 평가: 정답 0.72 이상, 관계없는 질문 0.69 이하

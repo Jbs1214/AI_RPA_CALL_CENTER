@@ -6,8 +6,10 @@ STT 결과에 섞인 도메인 용어 오인식(예: 결재선 → "결제선")�
 - **어휘 검색**: 정확 일치와 자모 trigram 퍼지(pg_trgm). 교정과 분석에 쓴다.
 - **의미 검색**(선택): 임베딩, Gemini + pgvector. 고객이 용어를 직접 말하지 않아도("낸 돈 돌려받고 싶어요" → 환불) 정의를 찾는다. **분석에만 쓰고 교정에는 쓰지 않는다.**
 
-- API: `POST /api/rag/analyze`
-- 코드: `app/rag/`, `app/routers/rag.py`
+챗봇(API 8 `/api/chat`)에는 **과거 통화 검색 RAG**(선택)를 붙였다. 처리 방법·사례를 물으면 뜻이 비슷한 완료 통화를 찾아, 그 통화들만 근거로 LLM이 답한다. 아래 [챗봇 과거 통화 검색 RAG](#챗봇-과거-통화-검색-rag) 참고.
+
+- API: `POST /api/rag/analyze`, 챗봇 `POST /api/chat`(RAG 켰을 때)
+- 코드: `app/rag/`, `app/routers/rag.py`, `app/routers/chat.py`
 - 데이터·SQL·평가: `rag/` (이 폴더)
 - 시험: `tests/test_rag_*.py`
 
@@ -36,6 +38,9 @@ STT 결과에 섞인 도메인 용어 오인식(예: 결재선 → "결제선")�
 | `app/rag/service.py` | 처리 흐름 |
 | `rag/schema_rag.sql` | 테이블과 색인 |
 | `rag/schema_rag_vector.sql` | 용어 임베딩 테이블(pgvector, 선택) |
+| `app/rag/call_search.py` | 챗봇 과거 통화 검색 RAG(검색, 용어 정의, 답변 생성·검사) |
+| `app/rag/call_index.py` | 완료 통화 요약 임베딩 색인 CLI(멱등) |
+| `rag/schema_rag_calls.sql` | 과거 통화 임베딩 테이블(pgvector, 선택) |
 | `rag/glossary_seed.csv` | 용어 54개 |
 | `rag/eval/` | 평가 도구와 가짜 평가 데이터 |
 
@@ -180,6 +185,9 @@ python -m app.rag.ingest rag/glossary_seed.csv --embed     # + 용어 임베딩(
 | `RAG_EMBED_TOP_K` | 5 | 의미 검색 결과 최대 개수 |
 | `RAG_EMBED_TIMEOUT_SEC` | 10 | |
 | `RAG_EMBED_MAX_CHUNKS` | 20 | 임베딩할 대화 조각 최대 개수 |
+| `RAG_CHAT_ENABLED` | false | 챗봇 과거 통화 검색 RAG. 꺼져 있으면 챗봇은 예전과 같다 |
+| `RAG_CHAT_TOP_K` | 5 | 찾아서 LLM에 넣을 통화 수 |
+| `RAG_CHAT_MIN_SIM` | 0.7 | 질문과 통화 요약의 코사인 유사도 하한(**가정**, 아래 평가 참고) |
 
 ### 3) API
 ```http
@@ -458,6 +466,107 @@ python -m rag.eval.run_eval --data <결과.jsonl> --llm --embed
 - LLM 결과는 모델 1개(gpt-oss-20b), 가짜 데이터 24건, 실행 3번으로 잰 것이다. 모델이나 프롬프트를 바꾸면 다시 재야 한다.
 - 의미 검색의 S행은 내가 정답 용어를 정하고 만든 문장이다. 사전 정의와 표현이 비슷해 실제보다 잘 맞을 수 있다.
 
+## 챗봇 과거 통화 검색 RAG
+
+일반적인 RAG다. 지식이 "용어 정의"가 아니라 "과거 통화 기록"이다. 상담원이나 관리자가 "이런 문의는 예전에 어떻게 처리했지?"를 물으면 비슷한 통화를 찾아 근거와 함께 답한다.
+
+```
+[미리] python -m app.rag.call_index
+        완료(DONE) 통화의 요약 "유형: … / 고객 문의: … / 조치: …" → Gemini 임베딩 → call_embeddings
+[질문] /api/chat "세금계산서 수정 요청은 어떻게 처리했어?"
+  └ 규칙 해석(예전과 같음): 유형·담당자·날짜 같은 조건을 찾는다
+  └ 질문 임베딩(마스킹한 질문 1건)
+  └ pgvector: 조건 안의 완료 통화 중 코사인 유사도 상위 5건(0.7 이상)
+  └ 질문에 나온 사내 용어의 정의(용어사전, 있을 때만)
+  └ LLM: 질문 + 찾은 통화 요약 + 용어 정의 → {"answer", "call_ids"}
+  └ 응답: reply = 답, items = 근거 통화 먼저, intent = "search", mode = "rag"
+```
+
+### 언제 RAG로 답하나
+- `RAG_CHAT_ENABLED=true`이고 임베딩 설정이 있을 때만. 꺼져 있으면 챗봇은 예전과 똑같다.
+- **처리 방법·사례 질문**("어떻게 처리했어", "어떤 조치", "비슷한 문의", "사례" 등): 규칙이 찾은 조건(유형·담당자·고객사·날짜) 안에서 찾는다. 검색어(`q`)는 쓰지 않는다. 글자 대신 뜻으로 찾으려는 것이다. 비슷한 통화가 없으면 "찾지 못했습니다"라고 답한다.
+- **규칙·AI가 모두 못 알아들은 질문**(예전에는 도움말): 비슷한 통화가 하한 이상일 때만 RAG로 답하고, 없으면 예전처럼 도움말.
+- 통계("몇 건"), 상세(통화 번호), 처리 요청(완료 처리), 실패 건 조회는 예전 방식 그대로다.
+
+### 응답 형식(API 8)
+- 형식은 그대로이고 값만 새로 생긴다.
+  - `intent: "search"`, `mode: "rag"`
+  - 항목 `rag: {status, cited, scores}`가 추가된다. `status`는 `ok` | `llm_failed` | `llm_off` | `no_match`다.
+- 웹 화면은 고치지 않아도 보인다. `reply` 글과 `items` 통화 카드는 `intent`가 `help`가 아니면 그대로 그린다.
+- 프론트의 타입 정의(`frontend/src/types/Chat.ts`)에는 `search`, `rag` 값이 없다. 화면은 동작하지만 타입을 맞추려면 프론트 담당자와 이야기해야 한다. 이 작업에서는 고치지 않았다.
+
+### 안전장치
+- **보내는 것**
+  - 임베딩 API: 마스킹한 질문, 통화 요약(유형·고객 문의·조치)
+  - LLM: 위 요약과 통화 번호, 날짜
+  - 대화 원문, 고객사, 전화번호, 담당자 이름은 보내지 않는다.
+- **답 검사**
+  - 근거 번호는 찾은 통화 안에 있어야 한다.
+  - 답 글에 찾은 통화 밖의 번호가 있으면 지어낸 근거로 보고 답을 버린다.
+  - 답은 마스킹하고 600자에서 자른다.
+- **프롬프트**: "통화 요약의 조치에 적힌 것만 말한다. 일반적인 상담 요령을 덧붙이지 않는다."
+  - 처음 확인할 때 "진행 상황을 주기적으로 안내" 같은 기록에 없는 말이 붙어서 넣었다. 넣은 뒤 다시 확인한 2건은 기록에 있는 조치만 말했다.
+- **실패 처리**
+  - LLM 실패: 목록만 보여 준다(`llm_failed`).
+  - 임베딩 실패나 색인 전(표 없음): 예전 방식으로 답한다.
+- **DB**: 읽기만 한다. `call_embeddings`는 색인 CLI만 쓴다.
+
+### 실행
+```bash
+psql "$DATABASE_URL" -f rag/schema_rag_calls.sql      # 새 DB 는 compose 의 05_schema_rag_calls.sql 로 자동 적용
+RAG_EMBED_ENABLED=true python -m app.rag.call_index    # 바뀐 통화만 임베딩. --dry-run 은 할 일만 센다
+# .env: RAG_CHAT_ENABLED=true, RAG_EMBED_ENABLED=true, RAG_EMBED_API_KEY=..., (답변 생성) RAG_AI_ENABLED=true, RAG_AI_API_KEY=...
+```
+- 색인은 저장 흐름(API 1·11)에 연결하지 않았다. 새 통화는 CLI를 다시 돌려야 검색된다. 연결하려면 저장 뒤에 같은 함수(`index_calls`)를 부르면 된다(아래 제안 참고).
+
+### 평가(2026-12-02)
+```bash
+python -m rag.eval.call_search_eval --out <리포트.md>                         # 가짜 임베더(동작 확인)
+RAG_EMBED_ENABLED=true python -m rag.eval.call_search_eval --embed --out <리포트.md>   # Gemini
+```
+- **데이터**: `rag/eval/call_search_sample.jsonl`, 직접 만든 가짜.
+  - 통화 30건(결재, 세금계산서, 배송, 계정, API, 교육, 요금, 건의, 기타)
+  - 질문 18개: 통화 요약과 **다른 말로** 썼다. 예: 통화 "결재선 순서 변경", 질문 "승인 순서 바꾸고 싶다는 문의".
+  - 관계없는 질문 5개: 주차장, 채용, 야유회 등.
+- **비교 대상**: 키워드 검색. 질문 낱말이 요약에 글자로 들어 있는 통화를 찾는다. 지금 챗봇의 검색어 조회(`q`)와 같은 방식이다.
+
+| 지표(상위 5) | 키워드(글자 일치) | 의미 검색(Gemini) |
+|---|---|---|
+| 1위가 정답 | 44.4% | 100% |
+| 상위 5 안에 정답 | 61.1% | 100% |
+| 정답 통화 재현율 | 59.1% | 100% |
+| MRR | 0.511 | 1.000 |
+
+| 의미 검색 하한 | 상위 5 안에 정답 | 관계없는 질문에서 찾음 |
+|---|---|---|
+| 0.60 | 100% | 5/5 |
+| 0.65 | 100% | 3/5 |
+| **0.70(기본값)** | **100%** | **0/5** |
+| 0.75 | 55.6% | 0/5 |
+
+- 정답 질문의 1위 유사도는 0.72~0.83, 관계없는 질문의 1위는 0.64~0.69였다. 0.70이 둘을 가르지만 **간격이 0.03뿐이다**(**가정**). 실제 통화가 쌓이면 다시 재야 한다.
+- 질문을 일부러 다른 말로 써서 키워드에 불리한 데이터다. "의미 검색이 키워드보다 낫다"의 크기는 이 데이터에서만 맞다.
+
+**시연 데이터로 확인(seed.sql 완료 통화 14건, Gemini + Groq gpt-oss-20b)**
+
+| 질문 | 결과 |
+|---|---|
+| 세금계산서 수정 요청은 어떻게 처리했어? | 관련 통화 3건, 근거 2건. "원본을 취소한 뒤 재발행하는 절차" |
+| 불만 중에 같은 오류가 반복된다는 건은 어떻게 대응했어? | 조건 유형=불만 안에서 찾음. "오류 로그를 수집해 개발팀에 에스컬레이션" |
+| 계산서 금액이 틀렸다는 항의는 어떻게 대응했어? | "청구서 금액 오류" 통화를 찾음(글자가 달라도 찾음) |
+| 주차장 이용 문의는 어떻게 처리했어? | "질문과 비슷한 과거 통화를 찾지 못했습니다." |
+| 불만 몇 건이야? | 예전과 같은 통계 답(RAG 안 씀) |
+
+- 걸린 시간: 이 PC에서 RAG 답은 요청당 6.3~6.7초, RAG를 쓰지 않는 통계 질문은 5.1초였다. RAG가 더한 시간은 약 1~2초다(임베딩 1번 + LLM 1번).
+  - 기본 5초는 로컬 DB 연결 등 이 환경의 값이다(측정 1회씩).
+
+### 한계
+- 지식이 통화 요약(문의·조치 한 줄)뿐이라 답도 그 수준이다. 대화 원문이나 상담 매뉴얼은 아직 넣지 않았다. 원문을 넣으면 조각 나누기와 개인정보 처리가 더 필요하다.
+- 질문 분류는 규칙(정규식)이다. "처리했어"류 표현이 없는 내용 질문은 규칙·AI 조회로 먼저 간다.
+- 권한 구분이 없다. 챗봇을 쓰는 누구나 모든 완료 통화의 요약을 근거로 받는다(지금 챗봇 조회와 같은 범위).
+- 키워드와 의미 검색을 섞는 하이브리드 검색, 재정렬 모델은 넣지 않았다.
+- 실제 통화를 쓰려면 임베딩·LLM 제공처의 데이터 처리 조건부터 확인해야 한다(개인정보 절 참고).
+
 ## 시험
 
 ```bash
@@ -472,6 +581,7 @@ python -X utf8 -m pytest tests/test_rag_*.py -q
   - 실제 DB에서 calls 불변
   - pgvector 결과와 메모리 결과 일치
   - 임베딩 테이블이 없을 때 처리
+  - 통화 색인 멱등성, 조건 안 검색, 챗봇 경로(RAG 켬/끔, 대체)
 - DB 시험은 트랜잭션을 되돌리거나 조회만 한다.
 
 로컬 시험용 DB가 필요하면 다음과 같이 띄운다. compose의 db는 포트를 열지 않으므로 따로 띄운다.
@@ -479,7 +589,7 @@ python -X utf8 -m pytest tests/test_rag_*.py -q
 ```bash
 docker run -d --name cc-rag-pgv -p 127.0.0.1:5432:5432 -e POSTGRES_DB=callcenter -e POSTGRES_USER=callcenter \
   -e POSTGRES_PASSWORD=<임의 값> pgvector/pgvector:pg16
-for f in schema.sql seed.sql rag/schema_rag.sql rag/schema_rag_vector.sql; do
+for f in schema.sql seed.sql rag/schema_rag.sql rag/schema_rag_vector.sql rag/schema_rag_calls.sql; do
   docker exec -i cc-rag-pgv psql -U callcenter -d callcenter < $f
 done
 # .env (커밋하지 않음): DATABASE_URL=postgresql://callcenter:<임의 값>@localhost:5432/callcenter
@@ -492,7 +602,7 @@ python -m app.rag.ingest rag/glossary_seed.csv --embed
   - 예: 표기가 "자녀 연차"면 "자녀연차"는 정확 일치가 아니다.
 - 퍼지 후보는 LLM 없이는 고치지 않는다. 규칙 모드에서는 사전에 적힌 오인식만 고쳐진다.
 - 검색은 요청마다 표기 목록 전체(현재 216개)를 읽는다. 사전이 수천 개로 커지면 캐시나 정확 일치용 Aho-Corasick이 필요하다.
-- 의미 검색은 정의 문서 54개에 대한 검색이다. 과거 통화를 찾아 예시로 넣는 RAG는 아직 없다. 통화 데이터가 쌓이면 같은 `Retriever` 구조로 붙일 수 있다.
+- 의미 검색은 정의 문서 54개에 대한 검색이다. 과거 통화 검색은 챗봇 쪽에만 붙였다. 분석(`/api/rag/analyze`)에 비슷한 과거 통화를 예시로 넣는 것은 하지 않았다.
 - 의미 검색 하한 0.65, 768차원, 고객 발화 조각 방식은 가짜 데이터로만 정했다(**가정**).
 - Gemini 임베딩은 외부 호출이라 요청마다 시간이 더 걸리고(이 PC에서 고객 발화 2조각 기준 약 0.7초, 5회 측정), 무료 티어 한도에 걸릴 수 있다.
 
@@ -508,3 +618,6 @@ python -m app.rag.ingest rag/glossary_seed.csv --embed
    - `analysis_json`은 자유 형식이라 계약 변경이 가장 작다.
 2. 교정된 transcript를 저장하는 쪽으로 가려면 저장값 기준이 바뀐다. 먼저 통합본 7장을 고치고 ③·웹 담당과 맞춰야 한다(CLAUDE.md "하지 말 것").
 3. 어느 쪽이든 저장 요청이 LLM을 기다리지 않게 한다. 규칙 교정만 동기로 하고, 분석은 따로 돌린다.
+4. **과거 통화 색인**: API 11(`PUT /api/calls/{id}/result`)로 통화가 완료(DONE)된 뒤 `call_index.index_calls`를 부르면 새 통화가 바로 챗봇 검색에 걸린다.
+   - 저장 응답이 임베딩 호출을 기다리지 않도록 백그라운드 작업(FastAPI `BackgroundTasks`)으로 돌리고, 실패해도 저장은 성공으로 둔다.
+   - 놓친 통화는 `python -m app.rag.call_index`를 주기적으로 돌려 채운다(멱등).
