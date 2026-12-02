@@ -2,6 +2,10 @@
 
 STT 결과에 섞인 도메인 용어 오인식(예: 결재선 → "결제선")을 **용어사전에 근거가 있을 때만** 고치고, 검색된 용어의 정의를 넣어 통화의 유형·요지·조치를 분석한다. 조회·분석 전용이다. 통화를 저장하거나 고치지 않고, 기존 API 1~12의 형식도 바꾸지 않았다.
 
+용어는 두 가지 방법으로 찾는다.
+- **어휘 검색**: 정확 일치와 자모 trigram 퍼지(pg_trgm). 교정과 분석에 쓴다.
+- **의미 검색**(선택): 임베딩, Gemini + pgvector. 고객이 용어를 직접 말하지 않아도("낸 돈 돌려받고 싶어요" → 환불) 정의를 찾는다. **분석에만 쓰고 교정에는 쓰지 않는다.**
+
 - API: `POST /api/rag/analyze`
 - 코드: `app/rag/`, `app/routers/rag.py`
 - 데이터·SQL·평가: `rag/` (이 폴더)
@@ -12,7 +16,8 @@ STT 결과에 섞인 도메인 용어 오인식(예: 결재선 → "결제선")�
 ```
 요청 transcript
   └ service.prepare      NFC 정규화 + mask_text (이후 모든 단계는 마스킹된 글만 쓴다)
-  └ retriever.search     [DB 연결 안] 정확 일치 + 자모 trigram 퍼지  → retrieved
+  └ semantic_query       [DB 연결 밖, 선택] 고객 발화 조각을 임베딩(Gemini RETRIEVAL_QUERY)
+  └ retriever.search     [DB 연결 안] 정확 일치 + 자모 trigram 퍼지 (+ pgvector 코사인 의미 검색) → retrieved
   └ corrector.correct    [DB 연결 밖] 1단계 규칙(정확 일치한 오인식만) + 2단계 LLM(퍼지 후보만, 선택)
   └ analyzer.analyze     [DB 연결 밖] 교정된 글 + 용어 정의 → category, customer_question, action_taken, follow_up_needed
 응답 {mode, corrected_transcript, corrections, retrieved, analysis}
@@ -27,8 +32,10 @@ STT 결과에 섞인 도메인 용어 오인식(예: 결재선 → "결제선")�
 | `app/rag/corrector.py` | 교정 1·2단계 |
 | `app/rag/analyzer.py` | 분석(유형 기준은 ③ `05_GenAI.xaml`에서 옮김) |
 | `app/rag/llm.py` | OpenAI 호환 호출(`chat_ai.py`와 같은 방식) |
+| `app/rag/embedder.py` | 임베딩(`GeminiEmbedder`, 시험용 `FakeEmbedder`), 대화 조각 나누기, 용어 문서 글 |
 | `app/rag/service.py` | 처리 흐름 |
 | `rag/schema_rag.sql` | 테이블과 색인 |
+| `rag/schema_rag_vector.sql` | 용어 임베딩 테이블(pgvector, 선택) |
 | `rag/glossary_seed.csv` | 용어 54개 |
 | `rag/eval/` | 평가 도구와 가짜 평가 데이터 |
 
@@ -70,8 +77,12 @@ STT 띄어쓰기가 들쭉날쭉해서 공백도 비교 키에서 뺀다("세금
 4. CSV 검사에서 다음을 거부한다.
    - 오인식 표기가 다른 용어의 표준 표기·별칭과 같은 경우
    - 공백 없는 오인식 표기가 3자 미만인 경우
-5. 퍼지에서 "맞는 표기 + 덧붙은 글자"(결제자 → 결제)는 후보에서 뺀다.
-6. LLM 응답은 다음 조건을 모두 맞춘 항목만 쓴다.
+5. 퍼지에서 다음은 후보에서 뺀다.
+   - "맞는 표기 + 덧붙은 글자"(결제자 → 결제)
+   - "표기의 앞부분"(요금 → 요금표)
+   - 화자 표시 `[고객]`, `[상담원]` 안
+6. 의미 검색 결과는 교정에 쓰지 않는다.
+7. LLM 응답은 다음 조건을 모두 맞춘 항목만 쓴다.
    - `id`가 보낸 구간 번호다.
    - `to`가 그 구간의 후보 용어다.
    - 나머지 항목은 버린다. 실패하면 규칙 결과만 쓴다.
@@ -79,7 +90,23 @@ STT 띄어쓰기가 들쭉날쭉해서 공백도 비교 키에서 뺀다("세금
 ### 5. 개인정보
 - 요청 글을 처음에 `mask_text`로 가리고, 이후 검색, LLM, 응답에는 마스킹된 글만 쓴다.
 - `corrections[].pos`는 마스킹된 글 기준 위치다.
-- 로그에는 건수와 상태만 남긴다(`RAG 분석 mode=... 검색=... 교정=...`).
+- 로그에는 건수와 상태만 남긴다(`RAG 분석 mode=... 검색=... 의미검색=ok(1) 교정=...`).
+- 임베딩 API에도 마스킹된 고객 발화만 보낸다.
+  - **Gemini 무료 티어는 보낸 내용을 Google이 서비스 개선에 쓸 수 있다**(약관 확인 필요, **가정**).
+  - 무료 티어에는 가짜 데이터만 보내고, 실제 통화에는 유료 티어나 다른 제공처를 쓴다.
+
+### 6. 의미 검색(임베딩) 설계
+- **목적**: 고객이 용어를 직접 말하지 않을 때도 분석기에 맞는 정의를 넣는다. 오인식은 소리가 비슷한 문제라 임베딩으로 고치지 않는다.
+- **용어 문서**: "용어: 정의 (다른 이름: 별칭) 예: 예문"을 `RETRIEVAL_DOCUMENT`로 임베딩해 `glossary_embeddings`에 저장한다. 오인식 표기는 넣지 않는다.
+- **질문**: 대화 전체가 아니라 `[고객]` 발화를 조각으로 나눠 `RETRIEVAL_QUERY`로 임베딩한다(최대 20조각). 표시가 없으면 문장 단위로 나눈다. 고객이 요구한 내용으로 유형을 정하기 때문이다.
+- **차원과 거리**
+  - 768차원을 쓴다. pgvector HNSW 색인은 2000차원까지만 지원하고, 768은 Google이 권하는 크기 중 하나다.
+  - 거리는 코사인이다. 768차원 벡터는 정규화되어 있지 않다(길이 약 0.58). 코사인은 길이와 상관없다.
+- **결과 고르기**
+  - 어휘로 이미 걸린 용어는 빼고, 유사도 `RAG_EMBED_MIN_SIM`(0.65) 이상만 `RAG_EMBED_TOP_K`(5)개 남긴다.
+  - `retrieved`에 `match_type: "semantic"`, `kind: "definition"`으로 나온다.
+- **실패 처리**: 임베딩 실패(429, 503, 키 없음)나 테이블 없음이면 의미 검색만 빼고 응답한다. 상태는 로그 `의미검색=off|ok|failed|not_ready`로 남는다.
+- **연결 순서**: 임베딩 호출은 DB 연결을 열기 전에 끝낸다.
 
 ## 실행
 
@@ -89,7 +116,11 @@ STT 띄어쓰기가 들쭉날쭉해서 공백도 비교 키에서 뺀다("세금
 
 ```bash
 psql "$DATABASE_URL" -f rag/schema_rag.sql
+psql "$DATABASE_URL" -f rag/schema_rag_vector.sql   # 의미 검색을 쓸 때만(pgvector 필요)
 ```
+
+- 의미 검색은 DB에 pgvector 확장이 있어야 한다.
+- compose의 db 이미지는 `pgvector/pgvector:pg16`이다. 같은 PG16이라 기존 데이터 볼륨을 그대로 쓸 수 있다고 **가정**했다. 운영 DB에서 이미지를 바꾸기 전에 백업(`deploy/backup.*`)을 먼저 한다.
 
 적재는 멱등이다. 다시 돌려도 중복이 생기지 않는다. 내용이 같으면 `updated_at`도 바뀌지 않는다.
 
@@ -97,8 +128,13 @@ psql "$DATABASE_URL" -f rag/schema_rag.sql
 cd backend
 python -m app.rag.ingest rag/glossary_seed.csv --dry-run   # 검사만
 python -m app.rag.ingest rag/glossary_seed.csv
-# docker: docker compose exec api python -m app.rag.ingest rag/glossary_seed.csv
+python -m app.rag.ingest rag/glossary_seed.csv --embed     # + 용어 임베딩(RAG_EMBED_ENABLED, RAG_EMBED_API_KEY 필요)
+# docker: docker compose exec api python -m app.rag.ingest rag/glossary_seed.csv --embed
 ```
+
+- `--embed`는 내용(용어, 정의, 별칭, 예문)과 모델·차원이 바뀐 용어만 다시 임베딩한다.
+  - 처음에는 54개를 한 번에 부른다. 다시 돌리면 0개를 부른다.
+  - 사용 중지된 용어의 임베딩은 지운다.
 
 - CSV에서 뺀 용어는 지우지 않고 `active=false`로 둔다.
 - 검색용 표기는 매번 다시 만든다.
@@ -116,6 +152,15 @@ python -m app.rag.ingest rag/glossary_seed.csv
 | `RAG_TOP_K` | 10 | 응답 `retrieved` 개수(교정은 정확 일치 전체를 쓴다) |
 | `RAG_SIM_THRESHOLD` | 0.5 | 자모 trigram 유사도 하한(**가정**, 아래 평가 참고) |
 | `RAG_MAX_TRANSCRIPT_CHARS` | 20000 | 요청 글 최대 길이 |
+| `RAG_EMBED_ENABLED` | false | 의미 검색 사용 |
+| `RAG_EMBED_API_KEY` | (빈 값) | Gemini API 키(Google AI Studio). 비밀값, `.env`에만 둔다 |
+| `RAG_EMBED_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | |
+| `RAG_EMBED_MODEL` | gemini-embedding-001 | 바꾸면 `--embed`로 다시 적재해야 한다 |
+| `RAG_EMBED_DIM` | 768 | `schema_rag_vector.sql`의 `vector(768)`과 같아야 한다 |
+| `RAG_EMBED_MIN_SIM` | 0.65 | 코사인 유사도 하한(**가정**, 아래 평가 참고) |
+| `RAG_EMBED_TOP_K` | 5 | 의미 검색 결과 최대 개수 |
+| `RAG_EMBED_TIMEOUT_SEC` | 10 | |
+| `RAG_EMBED_MAX_CHUNKS` | 20 | 임베딩할 대화 조각 최대 개수 |
 
 ### 3) API
 ```http
@@ -134,6 +179,7 @@ X-API-Key: (API_KEY 가 설정된 때만)
 ```
 - `mode`: 분석을 LLM이 만들었으면 `llm`, 아니면 `rule`이다(LLM 꺼짐·실패 시 `analysis`는 `null`).
 - `method`(교정), `kind`(검색), `analysis.needs_review`(유형이 5개 밖이라 '기타 문의'로 바꿨을 때 true)는 요청 명세에 더한 항목이다.
+- 의미 검색이 켜져 있으면 `retrieved`에 `{"match_type": "semantic", "kind": "definition", "matched_text": "(고객 발화 조각)", "score": 0.76}` 같은 항목이 더해진다. 응답 키는 같다.
 
 | 오류 | 상태 |
 |---|---|
@@ -172,9 +218,12 @@ python -m rag.eval.run_eval --data rag/eval/sample_eval.jsonl --synth dict --see
 python -m rag.eval.run_eval --data rag/eval/sample_eval.jsonl --synth jamo --seed 7 --threshold 0.4   # 사전에 없는 자모 변형
 #   --db  : pg_trgm 검색기 사용(기본은 CSV 메모리 검색기, 결과는 같다)
 #   --llm : RAG_AI_* 설정이 있으면 교정 2단계와 유형 분류에 LLM 사용(없으면 유형 정확도 N/A)
+#   --embed : RAG_EMBED_* 설정이 있으면 의미 검색도 하고 "어휘만"과 비교
 ```
 
-- **입력**: JSONL `{id, gold, stt, category}`
+- **평가 도구의 재시도**: 무료 한도 때문에 429(한도 초과)와 503(일시 장애)은 기다렸다가 다시 부른다(LLM과 임베딩 모두).
+- **입력**: JSONL `{id, gold, stt, category, terms}`
+  - `terms`는 그 대화에 필요한 사전 용어 정답이고, 선택 항목이다. 의미 검색 적중률을 재는 데 쓴다.
   - `stt == gold`인 행은 대조군이다. 대조군에서 바뀐 곳은 모두 과교정이다.
   - `stt`가 없는 행은 `--synth`로 오류를 만든다. 규칙, 시드, 주입 목록은 리포트에 남는다.
 - **지표**
@@ -183,29 +232,41 @@ python -m rag.eval.run_eval --data rag/eval/sample_eval.jsonl --synth jamo --see
   - 유형 정확도
   - 교정 동작: 대조군 과교정 수, 교정 후 나빠진 행, 퍼지 후보 수, 합성 오류 검색 적중
 
-### 현재 결과(가짜 데이터 24건, 2026-12-02, LLM 없이 규칙만)
+평가 데이터는 직접 만든 가짜 대화 36건이다.
+
+| 행 | 건수 | 내용 |
+|---|---|---|
+| A | 8 | 사전 오류(관측 7개 용어 포함) |
+| B | 6 | 사전에 없는 변형 |
+| C | 5 | 오류 없는 대조군 |
+| D | 5 | `stt` 없음(합성용) |
+| S | 12 | 용어를 직접 말하지 않는 대화, 정답 용어 있음, 오류 없음 |
+
+### 현재 결과(36건, 2026-12-02, LLM 없이 규칙만)
 
 | 실행 | CER 전 → 후 | WER 전 → 후 | 용어 재현율 전 → 후 | 대조군 과교정 |
 |---|---|---|---|---|
-| `--synth dict --seed 42` | 5.49% → 0.58% | 19.14% → 2.00% | 46.34% → 95.12% | 0 |
-| `--synth jamo --seed 7` | 6.17% → 2.60% | 16.00% → 8.00% | 43.90% → 69.51% | 0 |
+| `--synth dict --seed 42` | 3.56% → 0.38% | 10.38% → 1.28% | 32.76% → 93.10% | 0 |
+| `--synth jamo --seed 7` | 3.69% → 1.25% | 9.29% → 3.83% | 29.31% → 68.97% | 0 |
 
 jamo 실행에서 줄어든 오류는 손으로 만든 행(A·B)의 사전 오류를 규칙으로 고친 것이다. 합성 자모 오류(D행)는 퍼지 후보로만 잡히고, LLM이 없으면 고쳐지지 않는다.
 
-임계값별 결과(`--synth jamo`, 시드 1~5, 합성 오류 22개):
+임계값별 결과(`--synth jamo`, 시드 1~5, 합성 오류 17개):
 
 | 임계값 | 합성 오류를 맞는 용어로 찾음 | 대조군 퍼지 후보 |
 |---|---|---|
-| 0.3 | 22/22 | 3 |
-| 0.4 | 19~20/22 | 1 |
-| 0.5 | 15~18/22 | 0 |
-| 0.6 | 6~8/22 | 0 |
+| 0.3 | 16~17/17 | 12 |
+| 0.4 | 14~15/17 | 3 |
+| 0.5 | 10~13/17 | 0 |
+| 0.6 | 5~8/17 | 0 |
 
 - 기본값 0.5에서는 대조군 후보가 0개다. 0.4로 낮추면 찾는 오류가 늘지만 대조군 후보도 생긴다.
 - 퍼지 후보는 LLM이 켜져 있을 때만 교정에 쓰인다. 그래서 이 표는 "LLM에게 물어볼 후보를 얼마나 잘 고르는가"를 보여 준다.
 - 실제 STT 데이터로 다시 재야 한다.
 
 ### LLM을 켠 결과(Groq `openai/gpt-oss-20b`, 2026-12-02, `--synth jamo --seed 7 --llm`)
+
+이 표는 S행을 넣기 전 데이터 24건과 화자 표시 수정 전 코드로 잰 값이다. 지금 데이터로는 다시 재지 않았다.
 
 | 설정 | CER 전 → 후 | 용어 재현율 전 → 후 | 교정(규칙/LLM) | 유형 정확도 전 → 후 | 대조군 과교정 |
 |---|---|---|---|---|---|
@@ -223,11 +284,41 @@ jamo 실행에서 줄어든 오류는 손으로 만든 행(A·B)의 사전 오�
   - API는 기다리지 않고 바로 규칙 모드로 대체한다. 그래서 한도에 걸리면 `mode: "rule"`, `analysis: null`이 돌아온다.
 - 유형 분석이 실패한 행은 오답으로 세지 않는다. 리포트의 "유형 분석 실패" 줄에 따로 센다.
 
+### 의미 검색 결과(Gemini `gemini-embedding-001` 768차원, 2026-12-02)
+
+`--embed --llm --db` (36건 중 `stt`가 있는 31건, LLM은 `reasoning_effort=low`):
+
+| 지표 | 어휘만 | 어휘 + 의미 |
+|---|---|---|
+| 정답 용어 적중률(S행 12건, 정답 용어 13개) | 0% (0/13) | **100% (13/13)** |
+| 유형 정확도(교정 후, 양쪽 분석이 모두 성공한 30건) | 96.67% | 96.67% |
+
+- 의미 검색 결과 19개 중 정답 외 용어는 6개였다. 결재자, 계약 갱신, 납기, 보상, 대시보드, API로 대부분 관련 있는 말이다.
+- "잘못 건 전화"(S11)는 아무 용어도 잡지 않았다. 최고 점수가 0.607로 하한 0.65보다 낮았다.
+- **유형 분류에 대한 효과는 이 데이터로는 보이지 않는다.**
+  - S02는 "수강 연장" 정의가 들어가 질의 → 교육 내용으로 맞아졌다.
+  - B06은 반대로 교육 내용 → 질의로 틀렸다. B06은 이전 실행에서도 늘 틀리던 행이다.
+  - 가짜 대화는 유형이 분명해서 정의가 없어도 거의 맞힌다.
+- 교정 결과, 대조군 과교정 0건, 메모리와 DB(pgvector) 검색 결과가 같은 것도 확인했다.
+
+유사도 하한별 결과(같은 임베딩으로 하한만 바꿔 계산, 이 실행은 503으로 1건이 빠져 최대 12/13):
+
+| `RAG_EMBED_MIN_SIM` | 정답 용어 적중 | 정답 외 용어 |
+|---|---|---|
+| 0.60 | 12/13 | 25 |
+| **0.65** | **12/13** | **6** |
+| 0.70 | 7/13 | 1 |
+| 0.75 | 2/13 | 0 |
+
+- 뜻이 맞는 쌍은 대체로 0.67~0.77, 관계없는 쌍은 0.51~0.61이 나왔다. 0.70만 돼도 정답의 절반 가까이를 놓친다.
+- Gemini 무료 키도 429와 503이 난다. API는 이때 의미 검색만 빼고 응답한다.
+
 ### 해석할 때 주의
 - 데이터는 직접 만든 가짜 대화다. 실제 오류 분포를 대표하지 않는다.
 - `dict` 합성은 같은 사전에서 오류를 뽑는다. 그래서 규칙 교정 성능이 실제보다 높게 나온다(순환).
 - `jamo` 합성(모음 ㅐ↔ㅔ 등, 예사소리↔된소리)이 실제 STT 오류와 닮았다는 근거는 없다(**가정**).
 - LLM 결과는 모델 1개(gpt-oss-20b), 가짜 데이터 24건, 실행 3번으로 잰 것이다. 모델이나 프롬프트를 바꾸면 다시 재야 한다.
+- 의미 검색의 S행은 내가 정답 용어를 정하고 만든 문장이다. 사전 정의와 표현이 비슷해 실제보다 잘 맞을 수 있다.
 
 ## 시험
 
@@ -236,17 +327,25 @@ cd backend
 python -X utf8 -m pytest tests/test_rag_*.py -q
 ```
 
-- DB가 없어도 돈다. DB 의존 시험은 건너뛴다(적재 멱등성, pg_trgm 유사도와 Python 계산 일치, 실제 DB에서 calls 불변).
+- DB와 키가 없어도 돈다. 의미 검색은 가짜 임베더(`FakeEmbedder`)로 시험한다.
+- DB 의존 시험은 DB가 없으면 건너뛴다.
+  - 적재 멱등성
+  - pg_trgm 유사도와 Python 계산 일치
+  - 실제 DB에서 calls 불변
+  - pgvector 결과와 메모리 결과 일치
+  - 임베딩 테이블이 없을 때 처리
 - DB 시험은 트랜잭션을 되돌리거나 조회만 한다.
 
 로컬 시험용 DB가 필요하면 다음과 같이 띄운다. compose의 db는 포트를 열지 않으므로 따로 띄운다.
 
 ```bash
-docker run -d --name cc-rag-pg -p 127.0.0.1:5432:5432 -e POSTGRES_DB=callcenter -e POSTGRES_USER=callcenter \
-  -e POSTGRES_PASSWORD=<임의 값> postgres:16
-for f in schema.sql seed.sql rag/schema_rag.sql; do docker exec -i cc-rag-pg psql -U callcenter -d callcenter < $f; done
+docker run -d --name cc-rag-pgv -p 127.0.0.1:5432:5432 -e POSTGRES_DB=callcenter -e POSTGRES_USER=callcenter \
+  -e POSTGRES_PASSWORD=<임의 값> pgvector/pgvector:pg16
+for f in schema.sql seed.sql rag/schema_rag.sql rag/schema_rag_vector.sql; do
+  docker exec -i cc-rag-pgv psql -U callcenter -d callcenter < $f
+done
 # .env (커밋하지 않음): DATABASE_URL=postgresql://callcenter:<임의 값>@localhost:5432/callcenter
-python -m app.rag.ingest rag/glossary_seed.csv
+python -m app.rag.ingest rag/glossary_seed.csv --embed
 ```
 
 ## 한계와 가정
@@ -255,7 +354,9 @@ python -m app.rag.ingest rag/glossary_seed.csv
   - 예: 표기가 "자녀 연차"면 "자녀연차"는 정확 일치가 아니다.
 - 퍼지 후보는 LLM 없이는 고치지 않는다. 규칙 모드에서는 사전에 적힌 오인식만 고쳐진다.
 - 검색은 요청마다 표기 목록 전체(현재 216개)를 읽는다. 사전이 수천 개로 커지면 캐시나 정확 일치용 Aho-Corasick이 필요하다.
-- 임베딩·벡터 검색은 넣지 않았다. 붙이려면 `Retriever`를 상속해 `_fuzzy_scores`만 새로 구현하면 된다.
+- 의미 검색은 정의 문서 54개에 대한 검색이다. 과거 통화를 찾아 예시로 넣는 RAG는 아직 없다. 통화 데이터가 쌓이면 같은 `Retriever` 구조로 붙일 수 있다.
+- 의미 검색 하한 0.65, 768차원, 고객 발화 조각 방식은 가짜 데이터로만 정했다(**가정**).
+- Gemini 임베딩은 외부 호출이라 요청마다 시간이 더 걸리고(이 PC에서 고객 발화 2조각 기준 약 0.7초, 5회 측정), 무료 티어 한도에 걸릴 수 있다.
 
 ## 기존 저장 흐름에 연결하는 방법(제안, 구현하지 않음)
 
