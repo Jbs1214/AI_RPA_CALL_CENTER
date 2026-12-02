@@ -77,3 +77,14 @@ RAG_AI_REASONING_EFFORT = _s("RAG_AI_REASONING_EFFORT")   # 추론 모델(gpt-os
 RAG_TOP_K = int(_n("RAG_TOP_K", 10))
 RAG_SIM_THRESHOLD = _n("RAG_SIM_THRESHOLD", 0.5)       # 자모 trigram 유사도. 0.5 는 시작값(가정), 평가로 조정한다
 RAG_MAX_TRANSCRIPT_CHARS = int(_n("RAG_MAX_TRANSCRIPT_CHARS", 20000))
+
+# 의미 검색(임베딩, 선택). 용어 정의를 분석기에 더 넣을 때만 쓰고 교정에는 쓰지 않는다. pgvector 와 rag/schema_rag_vector.sql 필요
+RAG_EMBED_ENABLED = _b("RAG_EMBED_ENABLED", False)
+RAG_EMBED_API_KEY = _s("RAG_EMBED_API_KEY")
+RAG_EMBED_BASE_URL = _s("RAG_EMBED_BASE_URL", "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+RAG_EMBED_MODEL = _s("RAG_EMBED_MODEL", "gemini-embedding-001")
+RAG_EMBED_DIM = int(_n("RAG_EMBED_DIM", 768))           # schema_rag_vector.sql 의 vector(768) 과 같아야 한다
+RAG_EMBED_MIN_SIM = _n("RAG_EMBED_MIN_SIM", 0.65)       # 코사인 유사도 하한. 시작값(가정), 평가로 조정한다
+RAG_EMBED_TOP_K = int(_n("RAG_EMBED_TOP_K", 5))
+RAG_EMBED_TIMEOUT_SEC = _n("RAG_EMBED_TIMEOUT_SEC", 10)
+RAG_EMBED_MAX_CHUNKS = int(_n("RAG_EMBED_MAX_CHUNKS", 20))   # 대화를 나눈 조각 중 임베딩할 최대 개수
