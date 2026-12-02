@@ -224,8 +224,9 @@ class Retriever(ABC):
             flat = normalize(cand).replace(" ", "")
             for sc, si in scored.get(uniq[jamo_key(cand)], []):
                 s = surfaces[si]
-                if flat.startswith(s.norm.replace(" ", "")):
-                    continue                    # '결제자' 처럼 맞는 표기 뒤에 글자가 붙은 말: 오인식 근거가 없다
+                sflat = s.norm.replace(" ", "")
+                if flat.startswith(sflat) or sflat.startswith(flat):
+                    continue                    # '결제자'(결제+자), '요금'(요금표의 앞부분): 글자가 틀린 게 아니라 다른 말이다
                 hits.append(Hit(s.term_id, s.term, cand, "fuzzy", sc, start, end, s.kind, s.surface, start, end))
         fuzzy, taken = [], []
         for h in sorted(hits, key=lambda h: (-h.score, -(h.end - h.start), h.start)):

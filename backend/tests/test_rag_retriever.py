@@ -145,3 +145,8 @@ def test_speaker_tags_ignored():
     r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("[상담원] 안녕하세요 [고객] 상담원 연결해 주세요")
     hits = [(h.term, h.start) for h in r.exact + r.fuzzy]
     assert hits == [("상담원", 17)]                                    # 화자 표시 [상담원]은 용어가 아니다
+
+
+def test_fuzzy_skips_prefix_of_surface():
+    r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("요금이 두 번 빠져나갔어요")
+    assert all(h.term != "요금표" for h in r.fuzzy)                  # '요금'은 '요금표'의 오인식이 아니다
