@@ -38,6 +38,7 @@ class Hit:
     surface: str             # 걸린 사전 표기
     core_start: int = 0      # 바꿀 구간(오인식 표기의 대괄호 안, 퍼지는 전체)
     core_end: int = 0
+    alternatives: list = field(default_factory=list)   # 퍼지: 같은 구간에 걸린 용어 [(term_id, term, score)] 점수순
 
     def public(self) -> dict:
         return {"term_id": self.term_id, "term": self.term, "matched_text": self.matched_text,
@@ -152,6 +153,12 @@ class Retriever(ABC):
             if not _overlaps((h.start, h.end), taken):
                 taken.append((h.start, h.end))
                 fuzzy.append(h)
+        for h in fuzzy:                                 # 같은 구간에 걸린 다른 용어도 후보로 남긴다(교정 2단계용)
+            best: dict[int, tuple] = {}
+            for o in hits:
+                if (o.start, o.end) == (h.start, h.end) and o.score > best.get(o.term_id, (0, "", -1))[2]:
+                    best[o.term_id] = (o.term_id, o.term, o.score)
+            h.alternatives = sorted(best.values(), key=lambda x: -x[2])
         ids = sorted({h.term_id for h in exact + fuzzy})
         return RetrievalResult(exact=exact, fuzzy=sorted(fuzzy, key=lambda h: h.start),
                                terms=self._term_info(ids) if ids else {})
