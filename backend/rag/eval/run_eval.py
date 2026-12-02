@@ -90,7 +90,7 @@ def _cat(text, res, llm):
 
 
 def evaluate(rows, terms, retriever, *, synth_mode="none", seed=42, rate=1.0, use_llm=False, llm=None,
-             embedder=None) -> dict:
+             embedder=None, analysis=True, verify=True) -> dict:
     rng = random.Random(seed)
     out, injected = [], []
     for r in rows:
@@ -105,7 +105,7 @@ def evaluate(rows, terms, retriever, *, synth_mode="none", seed=42, rate=1.0, us
         res_lex = retriever.search(stt)                          # 어휘 검색만
         sq = semantic_query(stt, embedder) if embedder else None
         res = retriever.search(stt, sq) if sq is not None else res_lex   # 어휘 + 의미 검색
-        corr = corrector.correct(stt, res, use_llm=use_llm, llm=llm)
+        corr = corrector.correct(stt, res, use_llm=use_llm, llm=llm, verify=verify)
         item = {"id": r["id"], "gold": gold, "stt": stt, "fixed": corr.text, "control": stt == gold,
                 "corrections": corr.corrections, "llm_failed": corr.llm_failed, "category": r.get("category"),
                 "fuzzy": len(res.fuzzy), "injected": inj,
@@ -116,7 +116,7 @@ def evaluate(rows, terms, retriever, *, synth_mode="none", seed=42, rate=1.0, us
                 "sem_terms": [h.term for h in res.semantic],
                 "ret_lex": {h.term for h in res_lex.top(retriever.top_k)},
                 "ret_all": {h.term for h in res.top(retriever.top_k)}}
-        if use_llm and r.get("category"):
+        if use_llm and analysis and r.get("category"):
             item["cat_before"] = _cat(stt, res_lex, llm)                    # 교정 전, 어휘 검색만
             item["cat_after"] = _cat(corr.text, res, llm)                   # 교정 후, (켜져 있으면) 의미 검색 포함
             if embedder:
@@ -150,6 +150,19 @@ def summarize(items, terms) -> dict:
     s["corrections"] = sum(len(it["corrections"]) for it in items)
     s["by_method"] = {m: sum(c.method == m for it in items for c in it["corrections"]) for m in ("rule", "llm")}
     s["llm_failed"] = sum(it["llm_failed"] for it in items)
+    # 교정 정확도: 정답과 맞춰 바꾼 자리의 정답이 그 용어(표준·별칭)인지. 대조군에서 바꾼 것은 모두 틀린 것이다
+    forms = {t.term: {metrics._compact(t.term)} | {metrics._compact(a) for a in t.aliases} for t in terms}
+    for m in ("rule", "llm"):
+        n = ok = 0
+        for it in items:
+            for c in it["corrections"]:
+                if c.method != m:
+                    continue
+                n += 1
+                if not it["control"] and metrics.correction_ok(it["gold"], it["stt"], c.pos, c.end,
+                                                               forms.get(c.to, {metrics._compact(c.to)})):
+                    ok += 1
+        s[f"fix_{m}_n"], s[f"fix_{m}_ok"] = n, ok
     s["fuzzy_total"] = sum(it["fuzzy"] for it in items)
     s["fuzzy_control"] = sum(it["fuzzy"] for it in ctrl)
     found = [f for it in items for f in it["inj_found"]]
@@ -210,6 +223,7 @@ def report(result, summary, meta) -> str:
     L += ["", "## 교정 동작", "",
           f"- 교정 수: {s['corrections']} (규칙 {s['by_method']['rule']}, LLM {s['by_method']['llm']})",
           f"- 대조군(오류 없는 글)에서 바뀐 곳: {s['control_changed']} (0 이어야 한다)",
+          f"- 교정 정확도(정답 대조): 규칙 {s['fix_rule_ok']}/{s['fix_rule_n']}, LLM {s['fix_llm_ok']}/{s['fix_llm_n']}",
           f"- 교정 후 CER 이 나빠진 행: {s['worse_rows']}",
           f"- LLM 실패로 규칙만 쓴 행: {s['llm_failed']}",
           f"- 유형 분석 실패(정확도에서 뺌): 적용 전 {s['cat_fail_before']}건, 적용 후 {s['cat_fail_after']}건"
@@ -255,6 +269,8 @@ def main(argv=None) -> int:
     ap.add_argument("--db", action="store_true")
     ap.add_argument("--llm", action="store_true")
     ap.add_argument("--embed", action="store_true", help="의미 검색도 한다(RAG_EMBED_ENABLED, RAG_EMBED_API_KEY 필요)")
+    ap.add_argument("--no-analysis", action="store_true", help="LLM 유형 분석을 건너뛰고 교정만 잰다")
+    ap.add_argument("--no-verify", action="store_true", help="교정 2단계 확인(heard)을 끈 이전 방식으로 잰다(비교용)")
     a = ap.parse_args(argv)
     terms = load_csv(a.glossary)
     rows = load_rows(a.data)
@@ -274,7 +290,7 @@ def main(argv=None) -> int:
         shown = Path(a.glossary).name
     meta = {"now": datetime.now().astimezone().isoformat(timespec="seconds"), "data": a.data, "glossary": shown,
             "n_terms": len(terms), "threshold": th, "synth": a.synth, "seed": a.seed, "rate": a.rate,
-            "llm": (f"사용 ({config.RAG_AI_MODEL}" + (f", reasoning_effort={config.RAG_AI_REASONING_EFFORT}"
+            "llm": (f"사용 ({config.RAG_AI_MODEL}" + (", 확인 단계 끔" if a.no_verify else "") + (f", reasoning_effort={config.RAG_AI_REASONING_EFFORT}"
                                                       if config.RAG_AI_REASONING_EFFORT else "") + ", 429 는 기다렸다 재시도)")
                    if use_llm else "안 씀 (유형 정확도 N/A)",
             "embed": (f"사용 ({emb.model}, {emb.dim}차원, 하한 {config.RAG_EMBED_MIN_SIM}, 상위 {config.RAG_EMBED_TOP_K}개)"
@@ -285,11 +301,13 @@ def main(argv=None) -> int:
         with connect() as conn:
             meta["retriever"] = "DB(pg_trgm" + (", pgvector)" if emb else ")")
             result = evaluate(rows, terms, PgTrgmRetriever(conn, threshold=th), synth_mode=a.synth, seed=a.seed,
-                              rate=a.rate, use_llm=use_llm, llm=llm_fn, embedder=emb)
+                              rate=a.rate, use_llm=use_llm, llm=llm_fn, embedder=emb,
+                              analysis=not a.no_analysis, verify=not a.no_verify)
     else:
         meta["retriever"] = "메모리(CSV)"
         result = evaluate(rows, terms, MemoryRetriever(terms, embedder=emb, threshold=th), synth_mode=a.synth,
-                          seed=a.seed, rate=a.rate, use_llm=use_llm, llm=llm_fn, embedder=emb)
+                          seed=a.seed, rate=a.rate, use_llm=use_llm, llm=llm_fn, embedder=emb,
+                          analysis=not a.no_analysis, verify=not a.no_verify)
     md = report(result, summarize(result["items"], terms), meta)
     if a.out:
         Path(a.out).write_text(md, encoding="utf-8")

@@ -47,3 +47,13 @@ def test_trim_sentence():
     assert text.trim_sentence(s2) == "가" * 200
     s3 = "가" * 150 + "? " + "나" * 100
     assert text.trim_sentence(s3) == "가" * 150 + "?"
+
+
+def test_sound_close():
+    from app.rag.text import sound_close
+    assert sound_close("결제자", "결재자", 2) and sound_close("인증시", "인증 키", 2)
+    assert sound_close("교육자료", "교육 자료", 2)                     # 띄어쓰기만 다르다
+    assert not sound_close("청구", "청구서", 2)                        # 글자를 덧붙이는 것은 오인식이 아니다
+    assert not sound_close("교육 자격", "교육 자료", 2)                # 자모 3개 차이
+    assert not sound_close("상담자", "상담원", 2)
+    assert sound_close("상담자", "상담원", 3) and sound_close("청구", "청구서", -1)   # 상한 조절, 음수면 검사 안 함

@@ -62,7 +62,7 @@ def test_llm_mode(monkeypatch):
     def fake(system, user):
         sent.append(user)
         if "corrections" in system:
-            return {"corrections": [{"id": 1, "to": "세금계산서"}]}
+            return {"corrections": [{"id": 1, "heard": "세금계산서", "to": "세금계산서"}]}
         return {"category": "질의", "customer_question": "결재선 변경 방법 문의", "action_taken": "메뉴 안내",
                 "follow_up_needed": False}
     monkeypatch.setattr(llm_mod, "chat_json", fake)

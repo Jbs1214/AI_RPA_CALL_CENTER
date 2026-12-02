@@ -74,6 +74,9 @@ RAG_AI_BASE_URL = _s("RAG_AI_BASE_URL", "https://api.groq.com/openai/v1").rstrip
 RAG_AI_MODEL = _s("RAG_AI_MODEL", "openai/gpt-oss-20b")
 RAG_AI_TIMEOUT_SEC = _n("RAG_AI_TIMEOUT_SEC", 15)
 RAG_AI_REASONING_EFFORT = _s("RAG_AI_REASONING_EFFORT")   # 추론 모델(gpt-oss 등)만: low|medium|high. 비우면 보내지 않는다
+# LLM 교정 후보의 소리 거리 상한: 바꿀 구간과 용어(표준 표기·별칭)의 음절 수가 같고 자모 편집 거리가 이 값 이하인
+# 후보만 LLM 에 보낸다. 2 는 평가 데이터에서 고른 시작값(가정, rag/README.md). 음수면 검사하지 않는다
+RAG_AI_MAX_JAMO_EDIT = int(_n("RAG_AI_MAX_JAMO_EDIT", 2))
 RAG_TOP_K = int(_n("RAG_TOP_K", 10))
 RAG_SIM_THRESHOLD = _n("RAG_SIM_THRESHOLD", 0.5)       # 자모 trigram 유사도. 0.5 는 시작값(가정), 평가로 조정한다
 RAG_MAX_TRANSCRIPT_CHARS = int(_n("RAG_MAX_TRANSCRIPT_CHARS", 20000))

@@ -155,3 +155,37 @@ def test_terms_hit_lexical_vs_semantic():
     res = run_eval.evaluate(rows, TERMS, MemoryRetriever(TERMS, embedder=emb), embedder=emb)
     s = run_eval.summarize(res["items"], TERMS)
     assert (s["terms_hit_lex"], s["terms_hit_all"]) == (0.0, 1.0) and s["sem_wrong"] == 0
+
+
+def test_correction_ok():
+    gold = "지금 2단계 결재자가 팀장님으로"
+    stt = "지금 부산계 결제자가 팀장님으로"
+    i = stt.find("결제자")
+    assert metrics.correction_ok(gold, stt, i, i + 3, {"결재자"})
+    j = stt.find("부산계")
+    assert not metrics.correction_ok(gold, stt, j, i + 3, {"결재자"})       # '부산계 결제자'를 통째로 바꾸면 '2단계'가 지워진다
+    g3, s3 = "결재자를 일괄로 바꿀 수", "결제자를 일발로 바꿀 수"
+    assert not metrics.correction_ok(g3, s3, 0, 7, {"결재자"})                 # 말을 지운 교정은 틀린 것
+    g2, s2 = "담당자가 오늘 중으로", "상담자가 오늘 중으로"
+    assert not metrics.correction_ok(g2, s2, 0, 3, {"상담원", "상담사"})      # 정답은 담당자 -> 틀린 교정
+    assert metrics.correction_ok("유아이패스에서", "UI-CAS에서", 0, 6, {"uipath", "유아이패스"})   # 별칭도 맞다
+
+
+def test_summary_fix_accuracy():
+    from app.rag.corrector import Correction
+    items = [{"gold": "결재선 변경", "stt": "결제선 변경", "fixed": "결재선 변경", "control": False,
+              "corrections": [Correction("결제선", "결재선", 1, 0, 3, "rule")], "llm_failed": False,
+              "fuzzy": 0, "inj_found": [], "sem_terms": [], "sem_status": "off"},
+             {"gold": "상담자 분", "stt": "상담자 분", "fixed": "상담원 분", "control": True,
+              "corrections": [Correction("상담자", "상담원", 2, 0, 3, "llm")], "llm_failed": False,
+              "fuzzy": 1, "inj_found": [], "sem_terms": [], "sem_status": "off"}]
+    s = run_eval.summarize(items, TERMS)
+    assert (s["fix_rule_ok"], s["fix_rule_n"], s["fix_llm_ok"], s["fix_llm_n"]) == (1, 1, 0, 1)   # 대조군 교정은 틀림
+
+
+def test_correction_ok_inside_merged_replace_block():
+    # 정렬이 'PT API'와 '에이피아이'를 한 덩어리로 묶어도 '채집 PT'->ChatGPT 는 맞은 교정이다
+    stt = "네, 맞습니다 채집 PT API를 연결해서"
+    gold = "네, 맞습니다. 챗지피티 에이피아이를 연결해서"
+    i = stt.find("채집 PT")
+    assert metrics.correction_ok(gold, stt, i, i + 5, {"chatgpt", "챗지피티", "챗gpt"})

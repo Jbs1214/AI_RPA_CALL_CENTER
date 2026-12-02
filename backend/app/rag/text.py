@@ -112,3 +112,26 @@ def trim_sentence(s, limit: int = 200):
     head = s[:limit]
     ends = [m.end() for m in _SENT_END.finditer(head)]
     return head[: ends[-1]].strip() if ends else head.strip()
+
+
+def edit_distance(a: str, b: str) -> int:
+    """레벤슈타인 편집 거리."""
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def sound_close(src: str, form: str, max_edit: int) -> bool:
+    """STT 가 form 을 잘못 듣고 src 로 적었을 만큼 소리가 가까운지: 공백을 뺀 글자 수가 같고 자모 편집 거리가
+    max_edit 이하. STT 오인식은 소리가 비슷한 다른 글자로 적는 것이라 글자 수가 늘거나 줄지 않는다
+    ('결제자'/'결재자'). 글자를 덧붙이거나 다른 낱말로 바꾸는 것('청구'/'청구서', '자격'/'자료')은 거른다."""
+    if max_edit < 0:
+        return True
+    a, b = normalize(src).replace(" ", ""), normalize(form).replace(" ", "")
+    return len(a) == len(b) and edit_distance(jamo_key(a), jamo_key(b)) <= max_edit

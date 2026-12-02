@@ -150,3 +150,21 @@ def test_speaker_tags_ignored():
 def test_fuzzy_skips_prefix_of_surface():
     r = MemoryRetriever.from_csv(SEED, threshold=0.5).search("요금이 두 번 빠져나갔어요")
     assert all(h.term != "요금표" for h in r.fuzzy)                  # '요금'은 '요금표'의 오인식이 아니다
+
+
+def test_fuzzy_core_maps_bracket_part():
+    from app.rag.glossary import Surface
+    from app.rag.retriever import fuzzy_core
+    s = Surface("단계 결제자", "misrecognition", 1, "결재자", "단계 ", "결제자", "")
+    assert fuzzy_core("부산계 결제자", s) == (4, 7)
+    s2 = Surface("결제자를 일괄", "misrecognition", 1, "결재자", "", "결제자", "를 일괄")
+    assert fuzzy_core("결제자를 일발", s2) == (0, 3)
+    s3 = Surface("월별 비괴", "misrecognition", 2, "월별 비교", "", "월별 비괴", "")
+    assert fuzzy_core("월별 비교부", s3) == (0, 6)                       # 대괄호가 없으면 후보 전체
+
+
+def test_fuzzy_core_keeps_word_boundary():
+    from app.rag.glossary import Surface
+    from app.rag.retriever import fuzzy_core
+    s = Surface("인증기 갱신", "misrecognition", 1, "인증 키", "", "인증기", " 갱신")
+    assert fuzzy_core("인증 기관", s) == (0, 5)                         # 어절 중간에서 자르지 않는다

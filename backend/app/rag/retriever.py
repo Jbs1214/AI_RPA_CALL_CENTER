@@ -14,7 +14,10 @@
   오인식 표기에 앞·뒤 문맥이 있으면 그쪽 경계는 검사하지 않는다(문맥 자체가 조건이다. '2단계 결제자', '회수하면').
   그래서 정상 용어 안에 오인식 표기가 들어 있어도 긴 정상 용어가 먼저 자리를 차지한다.
 퍼지: 어절 1~3-gram(끝 조사 제거)을 후보로, 정확 일치 구간과 겹치지 않는 것만 비교한다.
+  앞·뒤 문맥이 붙은 오인식 표기('단계 [결제자]')에 걸리면 바꿀 구간(core)을 대괄호 안에 해당하는 부분으로 좁힌다.
+  '부산계 결제자' 전체가 아니라 '결제자'만 바꿔야 앞말이 지워지지 않는다.
 """
+import difflib
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -44,7 +47,7 @@ class Hit:
     end: int
     kind: str                # 걸린 것: term | alias | misrecognition (어휘), definition (의미 검색)
     surface: str             # 걸린 사전 표기
-    core_start: int = 0      # 바꿀 구간(오인식 표기의 대괄호 안, 퍼지는 전체)
+    core_start: int = 0      # 바꿀 구간(오인식 표기의 대괄호 안. 퍼지는 걸린 표기의 대괄호 안에 맞춰 좁힌 곳)
     core_end: int = 0
     alternatives: list = field(default_factory=list)   # 퍼지: 같은 구간에 걸린 용어 [(term_id, term, score)] 점수순
 
@@ -157,6 +160,33 @@ def candidates(text: str, blocked: list[tuple]) -> list[tuple[int, int, str]]:
     return out
 
 
+def fuzzy_core(cand: str, s: Surface) -> tuple[int, int]:
+    """퍼지 후보 cand 안에서 표기 s 의 바꿀 구간(대괄호 안)에 해당하는 위치 (시작, 끝). 표기에 앞·뒤 문맥이
+    없거나 맞춰 볼 수 없으면 후보 전체."""
+    if not (s.prefix or s.suffix) or not s.core or s.prefix + s.core + s.suffix != s.surface:
+        return 0, len(cand)
+    ops = difflib.SequenceMatcher(None, lower_same_len(s.surface), lower_same_len(cand), autojunk=False).get_opcodes()
+
+    def to_cand(p, is_end=False):
+        for tag, i1, i2, j1, j2 in ops:
+            if i1 <= p < i2 or (is_end and p == i2 and i2 > i1):
+                if tag == "equal":
+                    return j1 + (p - i1)
+                return j2 if is_end else j1
+        return len(cand)
+    a, b = to_cand(len(s.prefix)), to_cand(len(s.prefix) + len(s.core), is_end=True)
+    while a < b and cand[a].isspace():
+        a += 1
+    while b > a and cand[b - 1].isspace():
+        b -= 1
+    if a >= b or (a > 0 and not cand[a - 1].isspace()):
+        return 0, len(cand)
+    rest = _REST.match(cand, b).group()            # 좁힌 끝 뒤에 같은 어절로 붙은 글자
+    if not rest_is_josa(rest):
+        return 0, len(cand)                        # '인증 기관'을 '인증 기'로 자르지 않는다
+    return a, b
+
+
 class Retriever(ABC):
     def __init__(self, threshold: Optional[float] = None, top_k: Optional[int] = None,
                  min_sim: Optional[float] = None, embed_top_k: Optional[int] = None):
@@ -227,7 +257,9 @@ class Retriever(ABC):
                 sflat = s.norm.replace(" ", "")
                 if flat.startswith(sflat) or sflat.startswith(flat):
                     continue                    # '결제자'(결제+자), '요금'(요금표의 앞부분): 글자가 틀린 게 아니라 다른 말이다
-                hits.append(Hit(s.term_id, s.term, cand, "fuzzy", sc, start, end, s.kind, s.surface, start, end))
+                a, b = fuzzy_core(cand, s)
+                hits.append(Hit(s.term_id, s.term, cand, "fuzzy", sc, start, end, s.kind, s.surface,
+                                start + a, start + b))
         fuzzy, taken = [], []
         for h in sorted(hits, key=lambda h: (-h.score, -(h.end - h.start), h.start)):
             if not _overlaps((h.start, h.end), taken):
@@ -294,7 +326,8 @@ class MemoryRetriever(Retriever):
 
     def _term_info(self, term_ids):
         return {i: {"term": self.terms[i].term, "definition": self.terms[i].definition,
-                    "related_categories": self.terms[i].related_categories} for i in term_ids if i in self.terms}
+                    "related_categories": self.terms[i].related_categories,
+                    "aliases": list(self.terms[i].aliases)} for i in term_ids if i in self.terms}
 
 
 class PgTrgmRetriever(Retriever):
@@ -342,7 +375,8 @@ class PgTrgmRetriever(Retriever):
         return [(r["i"] - 1, pos[r["surface_id"]], float(r["score"])) for r in rows if r["surface_id"] in pos]
 
     def _term_info(self, term_ids):
-        rows = self.conn.execute("SELECT term_id, term, definition, related_categories FROM glossary_terms "
+        rows = self.conn.execute("SELECT term_id, term, definition, related_categories, aliases FROM glossary_terms "
                                  "WHERE term_id = ANY(%s)", (term_ids,)).fetchall()
         return {r["term_id"]: {"term": r["term"], "definition": r["definition"] or "",
-                               "related_categories": list(r["related_categories"] or [])} for r in rows}
+                               "related_categories": list(r["related_categories"] or []),
+                               "aliases": list(r["aliases"] or [])} for r in rows}
